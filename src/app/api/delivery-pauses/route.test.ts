@@ -1,39 +1,32 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { NextRequest } from 'next/server';
 import type { D1Database } from '@cloudflare/workers-types';
 import { createTestD1 } from '@/lib/test-utils/d1';
+import { rateCardSeedSql, TEST_RATE_CARD } from '@/test-support/rate-card-fixture';
 
-const mocks = vi.hoisted(() => ({ db: null as D1Database | null, authed: true }));
-vi.mock('next/headers', () => ({ cookies: async () => ({ get: () => (mocks.authed ? { value: 'valid' } : undefined) }) }));
-vi.mock('@/lib/session', () => ({ SESSION_COOKIE: 'session', verifySessionToken: () => true }));
+const mocks = vi.hoisted(() => ({ db: null as D1Database | null }));
 vi.mock('@/lib/db', () => ({ getDb: () => mocks.db, isDbConfigured: () => true }));
-import { GET, PUT } from './route';
+import { GET } from './route';
 
 let fixture: ReturnType<typeof createTestD1>;
 beforeEach(() => {
-  mocks.authed = true;
   fixture = createTestD1();
   fixture.sqlite.exec(readFileSync(new URL('../../../lib/d1-schema.sql', import.meta.url), 'utf8'));
   mocks.db = fixture.db;
 });
 afterEach(() => fixture.sqlite.close());
 
-const put = (paused: unknown) =>
-  PUT(new NextRequest('https://shop.test/api/delivery-pauses', { method: 'PUT', body: JSON.stringify({ paused }) }));
-
-it('lets admin pause any mix of areas, shows them to checkout, and resume them', async () => {
-  expect((await (await put(['far', 'nearby'])).json()).paused).toEqual(['nearby', 'far']);
-  expect((await (await GET()).json()).paused).toEqual(['nearby', 'far']);
-  expect((await (await put(['texas', 'nearby', 'far'])).json()).paused).toEqual(['texas', 'nearby', 'far']);
-  expect((await (await put([])).json()).paused).toEqual([]);
+it('shows checkout the rate card, with each group switched on or off', async () => {
+  fixture.sqlite.exec(rateCardSeedSql());
+  fixture.sqlite.prepare("UPDATE shipping_groups SET enabled = 0 WHERE id = 'FAR'").run();
+  const body = await (await GET()).json();
+  expect(body.rateCard.groups.map((g: { id: string; enabled: boolean }) => [g.id, g.enabled]))
+    .toEqual([['TX', true], ['NEAR', true], ['FAR', false], ['BOX', true]]);
+  expect(body.rateCard.groups[0]).toEqual(TEST_RATE_CARD.groups[0]);
+  expect(body).toHaveProperty('weeks');
+  expect(body).toHaveProperty('currentWeek');
 });
 
-it('refuses anyone not signed in to admin, and unknown areas', async () => {
-  mocks.authed = false;
-  expect((await put(['texas'])).status).toBe(401);
-  mocks.authed = true;
-  expect((await put(['alaska'])).status).toBe(400);
-  expect((await put('texas')).status).toBe(400);
-  expect((await (await GET()).json()).paused).toEqual([]);
+it('says there is no rate card (delivery closed) when none is saved', async () => {
+  expect((await (await GET()).json()).rateCard).toBeNull();
 });

@@ -16,7 +16,7 @@ export default function ShippingCharge({ label, shipping, quote }: {
       </span>
     </div>
     {discounted && quote.discountedShippingMinimum && <p className="mt-1 text-xs text-green-800">
-      {`${formatCurrency(quote.shipping)} Texas shipping on orders of ${formatCurrency(quote.discountedShippingMinimum)}+`}
+      {`${formatCurrency(quote.shipping)} shipping on orders of ${formatCurrency(quote.discountedShippingMinimum)}+`}
     </p>}
   </div>;
 }

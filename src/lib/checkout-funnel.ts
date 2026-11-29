@@ -17,8 +17,8 @@ export const CHECKOUT_FUNNEL_STEPS = [
   'ship_week_chosen', // detail: which offered week (0 = earliest) the shopper picked
   'pickup_soonest_sold_out', // detail: days until the first open pickup day
   'pickup_date_chosen', // detail: days ahead of today
-  'delivery_fee_shown', // detail: texas | nearby | far
-  'delivery_blocked', // detail: paused | minimum | restricted | unsupported
+  'delivery_fee_shown', // detail: the rate-card group id (G1…); texas | nearby | far before 2026-11-29
+  'delivery_blocked', // detail: paused | not_served | cart_type | minimum | restricted | unsupported
   'address_suggestions_shown', // Google address suggestions appeared
   'address_suggestion_used', // the customer tapped one and the form filled in
   'payment_reached', // detail: pickup | delivery

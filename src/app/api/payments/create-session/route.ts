@@ -5,7 +5,8 @@ import { PRODUCTS, getTotalPieces, isActivePickupLocation, isBobbatluProduct, is
 import { validateCart } from '@/lib/cart-validation';
 import { getPickupDateError, getPickupLeadDays } from '@/lib/pickup-date';
 import { SOLD_OUT_DATE_ERROR, isSoldOutDate } from '@/lib/sold-out-dates';
-import { DELIVERY_ZONE_PAUSED_ERROR, isDeliveryPausedFor } from '@/lib/delivery-pauses';
+import { loadRateCard, RATE_GROUPS_PRICING_POLICY } from '@/lib/rate-card';
+import { cartShippingType, groupCartError, groupForState, groupService, stateDeliveryError, STATE_NOT_SERVED_ERROR, type DeliveryService, type RateCard } from '@/lib/shipping-groups';
 import { DELIVERY_WEEK_FULL_ERROR, SHIP_WEEK_UNAVAILABLE_ERROR, deliveryWeeksStatus, firstOpenWeek } from '@/lib/delivery-limit';
 import { BLOCKED_CUSTOMER_MESSAGE, isBlockedCustomer } from '@/lib/blocked-customers';
 import {
@@ -15,11 +16,9 @@ import {
   deliveryRestriction,
   getDeliveryMinimumSubtotal,
   getDeliveryMinimumShortfall,
-  groundShippingKind,
-  isMalpuriKhajaCart,
+  hasMiniCombo,
   isSupportedDeliveryState,
   normalizeStateCode,
-  containsAssortedBox,
   isComboBoxCart,
 } from '@/lib/pricing';
 import { getStockMap } from '@/lib/inventory';
@@ -76,7 +75,7 @@ export async function POST(request: NextRequest) {
     const cart = validateCart(body.items);
     if (!cart.ok) return fail(cart.error, cart.status);
     const picklesOnly = cart.items.every(({ product }) => product.category === 'pickles');
-    const groundShipping = groundShippingKind(cart.items);
+    const comboBoxesOnly = isComboBoxCart(cart.items);
     const customerName = sanitize(body.customerName, 100);
     const email = sanitize(body.email, 200).toLowerCase();
     const rawPhone = sanitize(body.phone, 20);
@@ -126,6 +125,7 @@ export async function POST(request: NextRequest) {
     let fulfillment = rawFulfillment;
     let deliveryState: string | undefined;
     let shippingMethod: 'standard' | 'ground' | 'expedited' | undefined;
+    let rateCard: RateCard | null = null;
 
     if (fulfillmentType === 'pickup') {
       const now = new Date();
@@ -154,7 +154,16 @@ export async function POST(request: NextRequest) {
       if (!isSupportedDeliveryState(normalizedDeliveryState)) {
         return fail('Please select a valid delivery state.', 400);
       }
-      if (await isDeliveryPausedFor(getDb(), normalizedDeliveryState)) return fail(DELIVERY_ZONE_PAUSED_ERROR, 409);
+      // The state's group in the rate card (Admin → Settings): served, switched on, and
+      // taking this kind of cart (G6/G8 take only the 10:10 box and pickles).
+      rateCard = await loadRateCard(getDb());
+      const stateError = stateDeliveryError(rateCard, normalizedDeliveryState);
+      if (stateError) return fail(stateError, stateError === STATE_NOT_SERVED_ERROR ? 400 : 409);
+      const group = groupForState(rateCard, normalizedDeliveryState)!;
+      const cartType = cartShippingType(picklesOnly, comboBoxesOnly);
+      const cartError = groupCartError(group, cartType, hasMiniCombo(cart.items));
+      if (cartError) return fail(cartError, 400);
+      const shippingService: DeliveryService = groupService(group, cartType);
       // Shipment week: the shopper's choice if it is offered and has room; an
       // older checkout page that sends none gets the earliest open week.
       const weeks = await deliveryWeeksStatus(getDb());
@@ -167,8 +176,8 @@ export async function POST(request: NextRequest) {
 
       // Pickle-only orders have no minimum. For sweets/mixed carts, check the
       // destination minimum before the gift-box minimum to give one requirement.
-      const minimumSubtotal = getDeliveryMinimumSubtotal(normalizedDeliveryState, picklesOnly, groundShipping);
-      const minimumShortfall = getDeliveryMinimumShortfall(serverTotal, normalizedDeliveryState, picklesOnly, groundShipping);
+      const minimumSubtotal = getDeliveryMinimumSubtotal(rateCard, normalizedDeliveryState, picklesOnly);
+      const minimumShortfall = getDeliveryMinimumShortfall(serverTotal, rateCard, normalizedDeliveryState, picklesOnly);
       if (minimumShortfall > 0) {
         return fail(
           `A minimum product subtotal of $${minimumSubtotal.toFixed(2)} is required for delivery to this state. Add $${minimumShortfall.toFixed(2)} more to continue.`,
@@ -207,6 +216,8 @@ export async function POST(request: NextRequest) {
         zip,
         country: 'USA',
         shipWeek: chosenWeek,
+        // The wording checkout showed, kept for the order's emails and admin.
+        shippingService,
       };
     }
 
@@ -228,13 +239,10 @@ export async function POST(request: NextRequest) {
       fulfillmentType,
       taxableSubtotal: taxableTotal,
       picklesOnly,
-      groundShipping,
-      malpuriKhajaOnly: isMalpuriKhajaCart(cart.items),
-      assortedBoxInCart: containsAssortedBox(cart.items),
-      comboBoxesOnly: isComboBoxCart(cart.items),
-      pickleJarCount: cart.items.reduce((sum, item) => sum + (item.product.category === 'pickles' ? item.quantity : 0), 0),
+      comboBoxesOnly,
       deliveryState,
       shippingMethod,
+      rateCard,
     };
     const { subtotal, tax, shipping, total } = calculateOrderTotals(serverTotal, pricingOptions);
     const shippingQuote = calculateShippingQuote(serverTotal, pricingOptions);
@@ -261,7 +269,7 @@ export async function POST(request: NextRequest) {
         `INSERT INTO payment_sessions
           (id, customer_name, email, phone_number, cart_data, fulfillment_data,
            total_amount, tax, shipping, coupon_code, payment_status, idempotency_key, coupon_snapshot, maintenance_fee, pricing_policy)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 0, 'rate_card_2026_10')`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 0, ?)`
       )
       .bind(
         sessionId,
@@ -276,6 +284,7 @@ export async function POST(request: NextRequest) {
         benefit?.code ?? null,
         idempotencyKey,
         benefit ? JSON.stringify(benefit) : null,
+        RATE_GROUPS_PRICING_POLICY,
       ),
       db.prepare('INSERT INTO payment_tax_quotes (session_id, snapshot_json) VALUES (?, ?)')
         .bind(sessionId, JSON.stringify(taxSnapshot)),

@@ -2,6 +2,7 @@
 import { act, createElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { testRateCard } from '@/test-support/rate-card-fixture';
 import { currentShipWeek } from '@/lib/delivery-limit';
 import TodayPage from './page';
 
@@ -26,7 +27,7 @@ beforeEach(() => {
       delivery: [delivery('2001', thisWeek), delivery('2002', thisWeek), delivery('2003', '2026-01-05'), delivery('2004', null)],
     },
     '/api/admin/delivery-limit': { limit: 30, allFull: false, weeks: [{ week: '2099-01-05', days: 'Mon Jan 5 / Tue Jan 6', used: 12, full: false }] },
-    '/api/delivery-pauses': { paused: ['far'] },
+    '/api/delivery-pauses': { rateCard: testRateCard(['FAR']) },
     '/api/inventory': { stock: {} },
     '/api/orders?filter=all&page=1&pageSize=5': { orders: [{ ...delivery('2001', thisWeek), total_price: 64.5 }] },
   };
@@ -69,12 +70,12 @@ it('lists what needs attention: late or unscheduled deliveries, paused areas and
   const items = [...attention.querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')]);
   expect(items).toContainEqual(['1 delivery order is past its ship week and not shipped', '/admin/orders?shipmentStatus=yet_to_ship']);
   expect(items).toContainEqual(['1 delivery order has no ship week', '/admin/orders?shipWeek=none']);
-  expect(items).toContainEqual(['Delivery is paused for far-away states', '/admin/settings']);
+  expect(items).toContainEqual(['Delivery is off for Far', '/admin/settings']);
   expect(attention.textContent).toContain('Out of stock on the website:');
 });
 
 it('hides the attention box when all is well, and shows sweets to make and the newest orders', async () => {
-  responses['/api/delivery-pauses'] = { paused: [] };
+  responses['/api/delivery-pauses'] = { rateCard: testRateCard() };
   const plan = responses['/api/admin/production-plan'] as { delivery: unknown[] };
   plan.delivery = plan.delivery.slice(0, 2);
   // Every tracked product in stock.

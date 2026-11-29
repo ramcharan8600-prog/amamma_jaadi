@@ -3,6 +3,8 @@ import { NextRequest } from 'next/server';
 import { getProductById } from '@/data/products';
 import type { CouponRow } from '@/lib/coupons';
 import { MAX_PRODUCT_QUANTITY } from '@/lib/cart-validation';
+import { TEST_RATE_CARD, testRateCard } from '@/test-support/rate-card-fixture';
+import type { RateCard } from '@/lib/shipping-groups';
 
 const mocks = vi.hoisted(() => {
   const inserts: unknown[][] = [];
@@ -20,7 +22,7 @@ const mocks = vi.hoisted(() => {
     getStockMap: vi.fn(async () => ({} as Record<string, number>)),
     rateLimit: vi.fn(() => true),
     isSoldOutDate: vi.fn<(db: unknown, date: unknown) => Promise<boolean>>(async () => false),
-    isDeliveryPausedFor: vi.fn<(db: unknown, state: unknown) => Promise<boolean>>(async () => false),
+    loadRateCard: vi.fn<(db: unknown) => Promise<RateCard | null>>(async () => null),
     deliveryWeeksStatus: vi.fn(async () => ({
       limit: null as number | null,
       weeks: [] as Array<{ week: string; days: string; used: number; full: boolean }>,
@@ -48,9 +50,9 @@ vi.mock('@/lib/sold-out-dates', async (importOriginal) => ({
   isSoldOutDate: mocks.isSoldOutDate,
 }));
 
-vi.mock('@/lib/delivery-pauses', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@/lib/delivery-pauses')>(),
-  isDeliveryPausedFor: mocks.isDeliveryPausedFor,
+vi.mock('@/lib/rate-card', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/rate-card')>(),
+  loadRateCard: mocks.loadRateCard,
 }));
 
 vi.mock('@/lib/delivery-limit', async (importOriginal) => {
@@ -100,6 +102,7 @@ beforeEach(() => {
   mocks.getStockMap.mockResolvedValue({});
   mocks.coupon.mockResolvedValue(null);
   mocks.rateLimit.mockReturnValue(true);
+  mocks.loadRateCard.mockResolvedValue(TEST_RATE_CARD);
   mocks.deliveryWeeksStatus.mockResolvedValue({ limit: null, weeks: [{ week: '2026-09-14', days: '', used: 0, full: false }], allFull: false });
 });
 afterEach(() => vi.useRealTimers());
@@ -281,15 +284,15 @@ describe('create-session retains approved shipping and gift-box rules', () => {
   it.each([
     { name: 'pickup gift box', items: [gift], fulfillment: pickup, subtotal: 30, shipping: 0 },
     { name: 'pickup Mini Combo Pack', items: [mini], fulfillment: pickup, subtotal: 48, shipping: 0 },
-    { name: 'Mini Combo Pack in Texas', items: [mini], fulfillment: delivery('TX'), subtotal: 48, shipping: 3.99 },
+    { name: 'Mini Combo Pack in Texas', items: [mini], fulfillment: delivery('TX'), subtotal: 48, shipping: 5.99 },
     { name: 'Mini Combo Pack to a nearby state', items: [mini], fulfillment: delivery('FL'), subtotal: 48, shipping: 7.99 },
     { name: 'nearby below $60', items: [{ productId: 'sweet-kova', quantity: 1, selectedTier: 16 }], fulfillment: delivery('AL'), subtotal: 36, shipping: 9.99 },
     { name: 'two Mini Combo Packs to a nearby state', items: [{ ...mini, quantity: 2 }], fulfillment: delivery('CO'), subtotal: 96, shipping: 7.99 },
     { name: 'three Mini Combo Packs to a nearby state', items: [{ ...mini, quantity: 3 }], fulfillment: delivery('OK'), subtotal: 144, shipping: 7.99 },
-    { name: 'two Mini Combo Packs in Texas', items: [{ ...mini, quantity: 2 }], fulfillment: delivery('TX'), subtotal: 96, shipping: 3.99 },
+    { name: 'two Mini Combo Packs in Texas', items: [{ ...mini, quantity: 2 }], fulfillment: delivery('TX'), subtotal: 96, shipping: 5.99 },
     { name: 'far at $80', items: [{ ...sweet, quantity: 2 }], fulfillment: delivery('NC'), subtotal: 80, shipping: 11.99 },
-    // Malpuri and/or Malai Khaja only, nearby: $10.99 under $60, $9.99 from $60 (owner, 2026-11-03).
-    { name: 'Florida (now nearby) below $60 with no minimum, Malpuri only', items: [sweet], fulfillment: delivery('FL'), subtotal: 40, shipping: 10.99 },
+    // Malpuri and/or Malai Khaja only: the group's mix rate, like any sweets cart (2026-11-29).
+    { name: 'Florida (now nearby) below $60 with no minimum, Malpuri only', items: [sweet], fulfillment: delivery('FL'), subtotal: 40, shipping: 9.99 },
     { name: 'Tennessee (now nearby) at $80, Malpuri only', items: [{ ...sweet, quantity: 2 }], fulfillment: delivery('TN'), subtotal: 80, shipping: 9.99 },
     { name: 'Georgia (now nearby) at $120, Malpuri only', items: [{ ...sweet, quantity: 3 }], fulfillment: delivery('GA'), subtotal: 120, shipping: 9.99 },
     { name: 'Malpuri 25 pcs to a nearby state', items: [{ ...sweet, selectedTier: 25 }], fulfillment: delivery('IL'), subtotal: 65, shipping: 9.99 },
@@ -301,13 +304,13 @@ describe('create-session retains approved shipping and gift-box rules', () => {
     { name: 'Mini Combo Pack mixed with Malpuri pays nearby rates', items: [mini, sweet], fulfillment: delivery('OK'), subtotal: 88, shipping: 9.99 },
     { name: 'far at $92.25 with Kova boxes', items: [{ productId: 'sweet-kova', quantity: 1, selectedTier: 25 }, { productId: 'sweet-kova', quantity: 1, selectedTier: 16 }], fulfillment: delivery('AZ'), subtotal: 92.25, shipping: 11.99 },
     { name: 'assorted box pickup', items: [assorted], fulfillment: pickup, subtotal: 60, shipping: 0 },
-    // 10:10 boxes only, any number: $3.99 Texas, $5.99 nearby, $6.99 far (owner, 2026-10-12).
-    { name: 'one assorted box alone in Texas', items: [assorted], fulfillment: delivery('TX'), subtotal: 60, shipping: 3.99 },
-    { name: 'one assorted box alone to a nearby state', items: [assorted], fulfillment: delivery('FL'), subtotal: 60, shipping: 6.99 },
+    // 10:10 boxes only, any number: the group's combo rate (and its lower rate from $100).
+    { name: 'one assorted box alone in Texas', items: [assorted], fulfillment: delivery('TX'), subtotal: 60, shipping: 5.99 },
+    { name: 'one assorted box alone to a nearby state', items: [assorted], fulfillment: delivery('FL'), subtotal: 60, shipping: 7.99 },
     { name: 'two assorted boxes in Texas', items: [{ ...assorted, quantity: 2 }], fulfillment: delivery('TX'), subtotal: 120, shipping: 3.99 },
-    { name: 'two assorted boxes to a nearby state', items: [{ ...assorted, quantity: 2 }], fulfillment: delivery('GA'), subtotal: 120, shipping: 6.99 },
-    { name: 'one assorted box alone to a far state, no minimum', items: [assorted], fulfillment: delivery('AZ'), subtotal: 60, shipping: 7.99 },
-    { name: 'two assorted boxes to a far state', items: [{ ...assorted, quantity: 2 }], fulfillment: delivery('OR'), subtotal: 120, shipping: 7.99 },
+    { name: 'two assorted boxes to a nearby state', items: [{ ...assorted, quantity: 2 }], fulfillment: delivery('GA'), subtotal: 120, shipping: 7.99 },
+    { name: 'one assorted box alone to a far state, which meets the $60 minimum', items: [assorted], fulfillment: delivery('AZ'), subtotal: 60, shipping: 10.99 },
+    { name: 'two assorted boxes to a far state', items: [{ ...assorted, quantity: 2 }], fulfillment: delivery('OR'), subtotal: 120, shipping: 10.99 },
     { name: 'far assorted box plus Kova at $96', items: [assorted, { productId: 'sweet-kova', quantity: 1, selectedTier: 16 }], fulfillment: delivery('AZ'), subtotal: 96, shipping: 11.99 },
   ])('$name', async ({ items, fulfillment, subtotal, shipping }) => {
     const response = await post(checkout(items, fulfillment));
@@ -321,13 +324,18 @@ describe('create-session retains approved shipping and gift-box rules', () => {
 
   it.each([
     ['TX', 5.99],
-    ['FL', 10.99],
-    ['AZ', 10.99],
-    ['OR', 10.99],
-  ])('ships a Malai Khaja-only cart to %s for %s with no minimum', async (state, shipping) => {
+    ['FL', 9.99],
+  ])('ships a $40 Malai Khaja-only cart to %s for %s (the mix rate)', async (state, shipping) => {
     const response = await post(checkout([{ productId: 'sweet-malai-khaja', quantity: 1, selectedTier: 15 }], delivery(state)));
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ subtotal: 40, tax: 0, shipping, totalAmount: 40 + shipping });
+  });
+
+  it.each(['AZ', 'OR'])('needs the $60 minimum for a Malai Khaja-only cart to %s (no special far rate any more)', async (state) => {
+    const response = await post(checkout([{ productId: 'sweet-malai-khaja', quantity: 1, selectedTier: 15 }], delivery(state)));
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain('Add $20.00 more');
+    expect(mocks.inserts).toHaveLength(0);
   });
 
   it('keeps the far-state minimum when Malai Khaja is mixed with another item', async () => {
@@ -381,14 +389,13 @@ describe('create-session retains approved shipping and gift-box rules', () => {
     expect(mocks.inserts).toHaveLength(0);
   });
 
-  it.each([
-    ['alone', [mini], 'AZ'],
-    ['in a $128 cart', [mini, { ...sweet, quantity: 2 }], 'OR'],
-  ] as const)('refuses far-state delivery of the Mini Combo Pack %s (%s)', async (_label, items, state) => {
-    const response = await post(checkout(items, delivery(state)));
-    expect(response.status).toBe(400);
-    expect((await response.json()).error).toContain('delivered within Texas and nearby states only');
-    expect(mocks.inserts).toHaveLength(0);
+  it('delivers the Mini Combo Pack to far states once the $60 minimum is met', async () => {
+    const alone = await post(checkout([mini], delivery('AZ')));
+    expect(alone.status).toBe(400);
+    expect((await alone.json()).error).toContain('Add $12.00 more');
+    const mixed = await post(checkout([mini, { ...sweet, quantity: 2 }], delivery('OR')));
+    expect(mixed.status).toBe(201);
+    expect(await mixed.json()).toMatchObject({ subtotal: 128, shipping: 11.99 });
   });
 
   it('ignores a forged product that drops the pickup-only rule', async () => {
@@ -446,8 +453,8 @@ describe('Gongura Chicken price and stock enforcement', () => {
 
 describe('Texas tax and shipping recorded by checkout', () => {
   it.each([
-    { items: [{ productId: 'pickle-gongura-chicken', quantity: 1 }], subtotal: 19, shipping: 5.99, tax: 2.06, totalAmount: 27.05 },
-    { items: [mini], subtotal: 48, shipping: 3.99, tax: 0, totalAmount: 51.99 },
+    { items: [{ productId: 'pickle-gongura-chicken', quantity: 1 }], subtotal: 19, shipping: 6.99, tax: 2.14, totalAmount: 28.13 },
+    { items: [mini], subtotal: 48, shipping: 5.99, tax: 0, totalAmount: 53.99 },
     { items: [mini, { productId: 'pickle-gongura-chicken', quantity: 1 }], subtotal: 67, shipping: 5.99, tax: 2.06, totalAmount: 75.05 },
   ])('recomputes and stores subtotal $subtotal tax $tax and shipping $shipping', async ({items, ...expected}) => {
     mocks.getStockMap.mockResolvedValue({ 'pickle-gongura-chicken': 10 });
@@ -534,10 +541,10 @@ describe('Bobbatlu needs 2 days and Kova 1 day before pickup, regardless of stoc
 
 describe('pickle-only shipping counts canonical jar quantities', () => {
   it.each([
-    {items:[{productId:'pickle-gongura-chicken',quantity:2}], subtotal:38,shipping:5.99,tax:3.63,totalAmount:47.62},
-    {items:[{productId:'pickle-gongura-chicken',quantity:3}], subtotal:57,shipping:5.99,tax:5.20,totalAmount:68.19},
-    {items:[{productId:'pickle-gongura-chicken',quantity:1},{productId:'pickle-chicken',quantity:1}],subtotal:37,shipping:5.99,tax:3.55,totalAmount:46.54},
-    {items:[{productId:'pickle-gongura-chicken',quantity:1},{productId:'pickle-gongura-chicken',quantity:1}],subtotal:38,shipping:5.99,tax:3.63,totalAmount:47.62},
+    {items:[{productId:'pickle-gongura-chicken',quantity:2}], subtotal:38,shipping:6.99,tax:3.71,totalAmount:48.70},
+    {items:[{productId:'pickle-gongura-chicken',quantity:3}], subtotal:57,shipping:6.99,tax:5.28,totalAmount:69.27},
+    {items:[{productId:'pickle-gongura-chicken',quantity:1},{productId:'pickle-chicken',quantity:1}],subtotal:37,shipping:6.99,tax:3.63,totalAmount:47.62},
+    {items:[{productId:'pickle-gongura-chicken',quantity:1},{productId:'pickle-gongura-chicken',quantity:1}],subtotal:38,shipping:6.99,tax:3.71,totalAmount:48.70},
   ])('stores $shipping shipping for $subtotal of jars', async ({items,...expected}) => {
     const response=await post({...checkout(items,delivery('TX')),pickleJarCount:1,picklesOnly:false,shipping:0});
     expect(response.status).toBe(201);
@@ -549,7 +556,7 @@ describe('pickle-only shipping counts canonical jar quantities', () => {
   });
   it('ignores a forged jar count and mixed-order flag', async () => {
     const response=await post({...checkout([{productId:'pickle-gongura-chicken',quantity:1}],delivery('TX')),pickleJarCount:3});
-    expect((await response.json()).shipping).toBe(5.99);
+    expect((await response.json()).shipping).toBe(6.99);
     const mixed=await post({...checkout([sweet,{productId:'pickle-gongura-chicken',quantity:2}],delivery('TX')),pickleJarCount:2,picklesOnly:true});
     expect((await mixed.json()).shipping).toBe(5.99);
   });
@@ -599,7 +606,7 @@ describe('coupons at payment (free-shipping offers ended 2026-10-12)', () => {
     expect(mocks.inserts).toHaveLength(0);
   });
 
-  it.each([['TX', 5.99, 6.43, 84.42], ['OK', 6.99, 5.94, 84.93]])('charges full shipping with a free-piece coupon in %s, with no operational fee', async (state, shipping, tax, total) => {
+  it.each([['TX', 6.99, 6.52, 85.51], ['OK', 6.99, 5.94, 84.93]])('charges full shipping with a free-piece coupon in %s, with no operational fee', async (state, shipping, tax, total) => {
     mocks.coupon.mockResolvedValue(bonus);
     const response = await post({ ...checkout([{ productId: 'pickle-chicken', quantity: 4 }], delivery(String(state))), couponCode: 'bonus' });
     expect(response.status).toBe(201);
@@ -667,7 +674,7 @@ describe('Assorted Bobbatlu Box', () => {
     expect(await nextDay.json()).toMatchObject({ subtotal: 49.99, tax: 0, shipping: 0, totalAmount: 49.99 });
   });
 
-  it.each([['TX', 201, 4.99], ['OK', 201, 9.99], ['AZ', 400, 0]])('ships one box at the 8:8 box rate in %s (far states need two boxes)', async (state, status, shipping) => {
+  it.each([['TX', 201, 5.99], ['OK', 201, 9.99], ['AZ', 400, 0]])('ships one box at the mix rate in %s (far states need two boxes)', async (state, status, shipping) => {
     const response = await post(checkout([box], delivery(state)));
     expect(response.status).toBe(status);
     const body = await response.json();
@@ -712,14 +719,13 @@ describe('far-state $60 minimum', () => {
 describe('Malai Khaja-only shipping by pack size', () => {
   const mk = (tier: number, quantity = 1) => ({ productId: 'sweet-malai-khaja', quantity, selectedTier: tier });
   it.each([
-    ['15 to NY (flat $10.99 far)', [mk(15)], 'AZ', 10.99],
-    ['25 to NY', [mk(25)], 'AZ', 10.99],
-    ['50 to NY', [mk(50)], 'AZ', 10.99],
-    ['15 to GA (nearby, under $60)', [mk(15)], 'GA', 10.99],
+    ['25 to a far state', [mk(25)], 'AZ', 11.99],
+    ['50 to a far state', [mk(50)], 'AZ', 11.99],
+    ['15 to GA (nearby, under $60)', [mk(15)], 'GA', 9.99],
     ['25 to GA (nearby, from $60)', [mk(25)], 'GA', 9.99],
     ['50 to GA (nearby, $100 and up)', [mk(50)], 'GA', 9.99],
     ['50 to TX ($3.99 from $100)', [mk(50)], 'TX', 3.99],
-    ['2 x 25 to CA', [mk(25, 2)], 'OR', 10.99],
+    ['2 x 25 to a far state', [mk(25, 2)], 'OR', 11.99],
     ['15 to TX', [mk(15)], 'TX', 5.99],
   ])('charges Malai Khaja %s at $%s', async (_name, items, state, shipping) => {
     const response = await post(checkout(items, delivery(String(state))));
@@ -789,11 +795,11 @@ describe('Bobbatlu Taste Pack add-on', () => {
     expect(mocks.inserts).toHaveLength(0);
   });
   it.each([
-    ['Texas', 'TX', 3.99],
-    ['a nearby state', 'GA', 6.99],
-    ['another nearby state', 'OK', 6.99],
-    ['a far state', 'AZ', 7.99],
-  ])('adds $24 to the 10:10 box and ships at the box rate to %s', async (_name, state, shipping) => {
+    ['Texas', 'TX', 5.99],
+    ['a nearby state', 'GA', 7.99],
+    ['another nearby state', 'OK', 7.99],
+    ['a far state', 'AZ', 10.99],
+  ])('adds $24 to the 10:10 box and ships at the combo rate to %s', async (_name, state, shipping) => {
     const response = await post(checkout([assorted, pack], delivery(state)));
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ subtotal: 84, shipping, totalAmount: Math.round((84 + shipping) * 100) / 100 });
@@ -818,13 +824,16 @@ describe('Texas $5.99, $3.99 from $100', () => {
   it.each([
     ['sweets at $120', [{ ...sweet, quantity: 3 }], 120, 0, 3.99, 123.99],
     ['a 10:10 box + Malpuri at exactly $100', [assorted, { productId: 'sweet-malpuri', quantity: 1, selectedTier: 15 }], 100, 0, 3.99, 103.99],
-    ['pickles only at $126', [{ productId: 'pickle-chicken', quantity: 7 }], 126, 10.72, 3.99, 140.71],
   ])('ships %s for $3.99', async (_name, items, subtotal, tax, shipping, totalAmount) => {
     const response = await post(checkout(items, delivery('TX')));
     expect(response.status).toBe(201);
     const body = await response.json();
     expect(body).toMatchObject({ subtotal, tax, shipping, totalAmount });
     expect(body).not.toHaveProperty('maintenanceFee');
+  });
+  it('keeps pickles only at the pickle rate at any value (no lower rate)', async () => {
+    const response = await post(checkout([{ productId: 'pickle-chicken', quantity: 7 }], delivery('TX')));
+    expect(await response.json()).toMatchObject({ subtotal: 126, tax: 10.97, shipping: 6.99, totalAmount: 143.96 });
   });
   it('keeps $5.99 under $100, and other states on their own rates', async () => {
     expect(await (await post(checkout([{ ...sweet, quantity: 2 }], delivery('TX')))).json()).toMatchObject({ shipping: 5.99, totalAmount: 85.99 });
@@ -836,11 +845,11 @@ describe('Texas $5.99, $3.99 from $100', () => {
 
 describe('box-only carts in Texas', () => {
   it.each([
-    ['one 10:10 box', [assorted], 60, 3.99],
+    ['one 10:10 box', [assorted], 60, 5.99],
     ['two 10:10 boxes', [{ ...assorted, quantity: 2 }], 120, 3.99],
     ['Malai Khaja 50', [{ productId: 'sweet-malai-khaja', quantity: 1, selectedTier: 50 }], 125, 3.99],
-    ['one 8:8 Bobbatlu box', [{ productId: 'sweet-assorted-bobbatlu-box', quantity: 1, selectedTier: 16 }], 49.99, 4.99],
-    ['three 8:8 Bobbatlu boxes', [{ productId: 'sweet-assorted-bobbatlu-box', quantity: 3, selectedTier: 16 }], 149.97, 4.99],
+    ['one 8:8 Bobbatlu box', [{ productId: 'sweet-assorted-bobbatlu-box', quantity: 1, selectedTier: 16 }], 49.99, 5.99],
+    ['three 8:8 Bobbatlu boxes', [{ productId: 'sweet-assorted-bobbatlu-box', quantity: 3, selectedTier: 16 }], 149.97, 3.99],
   ])('ships %s for its rate', async (_name, items, subtotal, shipping) => {
     const response = await post(checkout(items, delivery('TX')));
     expect(response.status).toBe(201);
@@ -850,13 +859,53 @@ describe('box-only carts in Texas', () => {
 
 describe('paused delivery areas', () => {
   it('refuses delivery to a paused state before storing a session; other states and pickup still work', async () => {
-    mocks.isDeliveryPausedFor.mockImplementation(async (_db: unknown, state: unknown) => state === 'TX');
+    mocks.loadRateCard.mockResolvedValue(testRateCard(['TX']));
     const response = await post(checkout([sweet], delivery('TX')));
     expect(response.status).toBe(409);
     expect((await response.json()).error).toBe('Sorry, delivery to this state is paused right now. Please choose pickup or check back soon.');
     expect(mocks.inserts).toHaveLength(0);
     expect((await post(checkout([sweet], pickup))).status).toBe(201);
-    mocks.isDeliveryPausedFor.mockResolvedValue(false);
+  });
+});
+
+describe('state groups of the rate card', () => {
+  it('ships only the 10:10 box and pickles to a box-only group, at its combo and pickle rates', async () => {
+    const boxes = await post(checkout([{ ...assorted, quantity: 2 }], delivery('WY')));
+    expect(boxes.status).toBe(201);
+    expect(await boxes.json()).toMatchObject({ subtotal: 120, shipping: 12.99 });
+    const pickles = await post(checkout([{ productId: 'pickle-chicken', quantity: 1 }], delivery('WY')));
+    expect(pickles.status).toBe(201);
+    expect((await pickles.json()).shipping).toBe(6.99);
+    for (const items of [[{ ...sweet, quantity: 2 }], [assorted, mini], [assorted, sweet]]) {
+      mocks.inserts.length = 0;
+      const refused = await post(checkout(items, delivery('WY')));
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error).toBe(
+        'Delivery to this state is for orders of only the 10:10 Assorted Box or pickles. Remove the other items, or choose pickup.');
+      expect(mocks.inserts).toHaveLength(0);
+    }
+  });
+
+  it('refuses a state in no group, and every delivery when the card is missing; pickup still works', async () => {
+    const notServed = await post(checkout([{ ...sweet, quantity: 2 }], delivery('ME')));
+    expect(notServed.status).toBe(400);
+    expect((await notServed.json()).error).toBe("Sorry, we don't deliver to this state yet. Please choose pickup or contact us on WhatsApp.");
+    mocks.loadRateCard.mockResolvedValue(null);
+    const missing = await post(checkout([{ ...sweet, quantity: 2 }], delivery('TX')));
+    expect(missing.status).toBe(409);
+    expect((await missing.json()).error).toBe('Delivery prices could not be loaded. Please try again in a moment, or choose pickup.');
+    expect(mocks.inserts).toHaveLength(0);
+    expect((await post(checkout([sweet], pickup))).status).toBe(201);
+  });
+
+  it('saves the wording checkout showed and the rate-card pricing policy with the session', async () => {
+    const response = await post(checkout([{ ...sweet, quantity: 2 }], delivery('AZ')));
+    expect(response.status).toBe(201);
+    expect(JSON.parse(mocks.inserts[0][5] as string)).toMatchObject({ state: 'AZ', shippingService: 'second-day-air' });
+    expect(mocks.inserts[0]).toContain('rate_groups_2026_11');
+    mocks.inserts.length = 0;
+    await post(checkout([assorted], delivery('GA')));
+    expect(JSON.parse(mocks.inserts[0][5] as string)).toMatchObject({ shippingService: 'standard' });
   });
 });
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { MapPin, Truck } from 'lucide-react';
-import { DELIVERY_PAUSED_ERROR } from '@/lib/delivery-pauses';
+import { DELIVERY_PAUSED_ERROR } from '@/lib/shipping-groups';
 import { DELIVERY_WEEK_FULL_ERROR } from '@/lib/delivery-limit';
 import type { Product } from '@/types';
 import { BackButton, StepHeading } from './CheckoutParts';

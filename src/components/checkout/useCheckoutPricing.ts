@@ -5,12 +5,10 @@ import { isProductTaxExempt } from '@/data/products';
 import {
   calculateOrderTotals,
   calculateShippingQuote,
-  containsAssortedBox,
-  groundShippingKind,
   isComboBoxCart,
-  isMalpuriKhajaCart,
   type ShippingOptions,
 } from '@/lib/pricing';
+import type { RateCard } from '@/lib/shipping-groups';
 import type { CartItem, FulfillmentType } from '@/types';
 
 /**
@@ -23,6 +21,7 @@ export function useCheckoutPricing(
   items: CartItem[],
   fulfillmentType: FulfillmentType | null,
   deliveryState: string,
+  rateCard: RateCard | null,
 ) {
   const subtotal = useMemo(
     () => (mounted ? items.reduce((sum, item) => sum + item.lineTotal, 0) : 0),
@@ -38,16 +37,13 @@ export function useCheckoutPricing(
     [mounted, items]
   );
   const picklesOnly = items.length > 0 && items.every(({ product }) => product.category === 'pickles');
-  const groundShipping = groundShippingKind(items);
+  const comboBoxesOnly = isComboBoxCart(items);
   const pricingOptions = useMemo<ShippingOptions & { taxableSubtotal: number }>(
     () => ({
       taxableSubtotal,
       picklesOnly,
-      groundShipping,
-      malpuriKhajaOnly: isMalpuriKhajaCart(items),
-      assortedBoxInCart: containsAssortedBox(items),
-      comboBoxesOnly: isComboBoxCart(items),
-      pickleJarCount: items.reduce((sum, item) => sum + (item.product.category === 'pickles' ? item.quantity : 0), 0),
+      comboBoxesOnly,
+      rateCard,
       fulfillmentType: fulfillmentType ?? undefined,
       deliveryState: fulfillmentType === 'delivery' ? deliveryState : undefined,
       shippingMethod:
@@ -55,10 +51,10 @@ export function useCheckoutPricing(
           ? 'standard'
           : undefined,
     }),
-    [taxableSubtotal, fulfillmentType, deliveryState, items, picklesOnly, groundShipping]
+    [taxableSubtotal, fulfillmentType, deliveryState, picklesOnly, comboBoxesOnly, rateCard]
   );
   const totals = useMemo(() => calculateOrderTotals(subtotal, pricingOptions), [subtotal, pricingOptions]);
   const shippingQuote = useMemo(() => calculateShippingQuote(subtotal, pricingOptions), [subtotal, pricingOptions]);
 
-  return { subtotal, picklesOnly, groundShipping, totals, shippingQuote };
+  return { subtotal, picklesOnly, comboBoxesOnly, totals, shippingQuote };
 }

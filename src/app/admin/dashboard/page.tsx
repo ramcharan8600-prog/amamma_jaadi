@@ -11,14 +11,14 @@ import { productionSheet } from '@/lib/production';
 import { PRODUCTS, isBobbatluProduct, isBoxStockProduct, isPieceStockSweet, isStockTracked } from '@/data/products';
 import type { ProductionPlan } from '@/lib/production-plan';
 import type { OrderRecord } from '@/types';
-import type { ShippingZone } from '@/lib/pricing';
+import type { RateCard } from '@/lib/shipping-groups';
 
-const ZONE_NAMES: Record<ShippingZone, string> = { texas: 'Texas', nearby: 'nearby states', far: 'far-away states' };
 
 interface TodayData {
   plan: ProductionPlan | null;
   weeks: DeliveryWeeksStatus | null;
-  paused: ShippingZone[];
+  /** Rate-card groups switched off (null: the card could not be read, so delivery is closed). */
+  paused: string[] | null;
   stock: Record<string, number> | null;
   latest: OrderRecord[];
 }
@@ -68,14 +68,14 @@ export default function AdminTodayPage() {
     const [plan, weeks, pauses, inventory, orders] = await Promise.all([
       getJson<ProductionPlan>('/api/admin/production-plan'),
       getJson<DeliveryWeeksStatus>('/api/admin/delivery-limit'),
-      getJson<{ paused: ShippingZone[] }>('/api/delivery-pauses'),
+      getJson<{ rateCard: RateCard | null }>('/api/delivery-pauses'),
       getJson<{ stock: Record<string, number> }>('/api/inventory'),
       getJson<{ orders: OrderRecord[] }>('/api/orders?filter=all&page=1&pageSize=5'),
     ]);
     setData({
       plan,
       weeks,
-      paused: Array.isArray(pauses?.paused) ? pauses.paused : [],
+      paused: pauses?.rateCard ? pauses.rateCard.groups.filter((g) => !g.enabled).map((g) => g.name) : pauses ? null : [],
       stock: inventory?.stock ?? null,
       latest: orders?.orders ?? [],
     });
@@ -109,7 +109,8 @@ export default function AdminTodayPage() {
   const alerts: Array<{ text: string; href: string }> = [];
   if (overdue.length) alerts.push({ text: `${overdue.length} delivery ${overdue.length === 1 ? 'order is past its' : 'orders are past their'} ship week and not shipped`, href: '/admin/orders?shipmentStatus=yet_to_ship' });
   if (noWeek.length) alerts.push({ text: `${noWeek.length} delivery ${noWeek.length === 1 ? 'order has' : 'orders have'} no ship week`, href: '/admin/orders?shipWeek=none' });
-  if (data?.paused.length) alerts.push({ text: `Delivery is paused for ${data.paused.map((z) => ZONE_NAMES[z]).join(', ')}`, href: '/admin/settings' });
+  if (data && data.paused === null) alerts.push({ text: 'Shipping rates are missing, so delivery is closed', href: '/admin/settings' });
+  else if (data?.paused?.length) alerts.push({ text: `Delivery is off for ${data.paused.join(', ')}`, href: '/admin/settings' });
   if (data?.weeks?.allFull) alerts.push({ text: 'Every delivery week is full, so customers cannot choose Delivery', href: '/admin/settings' });
   if (outOfStock.length) alerts.push({ text: `Out of stock on the website: ${outOfStock.join(', ')}`, href: '/admin/production#stock' });
   if (data && !plan) alerts.push({ text: 'Could not load today’s orders. Tap Refresh.', href: '/admin/dashboard' });

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestD1 } from '@/lib/test-utils/d1';
 import { validateCart } from '@/lib/cart-validation';
 import { calculateOrderTotals, roundMoney, SALES_TAX_RATE } from '@/lib/pricing';
+import { TEST_RATE_CARD } from '@/test-support/rate-card-fixture';
 import { buildTaxSnapshot, preparePaymentReceipt, paymentDate } from '@/lib/tax-records';
 import { createOrderFromSession, type PaymentSessionRow } from '@/lib/order-service';
 import { getTaxReport, quarterRange, taxReportCsv } from '@/lib/tax-report';
@@ -112,10 +113,10 @@ describe('historical tax records', () => {
   it('captures known exempt, full taxable, and out-of-state policies without inventing a jurisdiction rule', () => {
     const cart = validateCart([{ productId: 'pickle-gongura-chicken', quantity: 1 }]);
     if (!cart.ok) throw new Error(cart.error);
-    // A Texas pickle-only delivery: $5.99 shipping, taxed with the jar.
-    const totals = calculateOrderTotals(19, { taxableSubtotal: 19, picklesOnly: true, fulfillmentType: 'delivery', deliveryState: 'TX' });
+    // A Texas pickle-only delivery: the test card's $6.99 pickle shipping, taxed with the jar.
+    const totals = calculateOrderTotals(19, { taxableSubtotal: 19, picklesOnly: true, fulfillmentType: 'delivery', deliveryState: 'TX', rateCard: TEST_RATE_CARD });
     expect(buildTaxSnapshot(cart.items, totals, { type: 'delivery', state: 'TX' }, 'sandbox')).toMatchObject({
-      taxableShippingCents: 599, taxCents: 206, reviewReason: null,
+      taxableShippingCents: 699, taxCents: 214, reviewReason: null,
     });
     expect(buildTaxSnapshot(cart.items, totals, { type: 'delivery', state: 'OK' }, 'sandbox').reviewReason).toContain('Out-of-state');
   });

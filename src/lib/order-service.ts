@@ -6,7 +6,8 @@ import { isShipWeek } from '@/lib/delivery-limit';
 import { prepareEmailOutboxInsert, publishPersistedEmail, type EmailQueueMessage } from '@/lib/email-outbox';
 import { currentVariant, getPickupLocationById, getProductById, isStockTracked, pickupWindowLabel, stockUnits } from '@/data/products';
 import { prepareOrderTaxRecord } from '@/lib/tax-records';
-import { deliveryService, deliveryServiceLabel, groundShippingKind, isComboBoxCart, isGroundShippingCart } from '@/lib/pricing';
+import { deliveryServiceLabel, shippingMethodLabel } from '@/lib/pricing';
+import { DELIVERY_SERVICES, type DeliveryService } from '@/lib/shipping-groups';
 import type { DeliveryShippingMethod } from '@/types';
 import { couponBenefit, type CouponBenefit, type CouponRow } from '@/lib/coupons';
 
@@ -38,6 +39,7 @@ interface FulfillmentData {
   zip?: string;
   country?: string;
   shipWeek?: string;
+  shippingService?: string;
 }
 
 interface CartLine {
@@ -220,15 +222,16 @@ export async function createOrderFromSession(
   }));
   if (bonus) emailItems.push({ name: `${bonus.bonusQty} complimentary ${bonus.bonusItem} (FREE)`, quantity: 1, price: 0 });
   const picklesOnlyCart = lines.length > 0 && lines.every((line) => getProductById(line.productId)?.category === 'pickles');
+  const savedService = fulfillment.type === 'delivery' ? fulfillment.shippingService : undefined;
+  const shippingService = typeof savedService === 'string' && (DELIVERY_SERVICES as readonly string[]).includes(savedService)
+    ? savedService as DeliveryService : null;
   const emailParams = {
     orderNumber, squarePaymentId, total: session.total_amount,
     subtotal,
     tax: session.tax ?? 0, shipping: session.shipping ?? 0, maintenanceFee: session.maintenance_fee ?? 0,
     customerName: session.customer_name, phone: session.phone_number, items: emailItems,
-    // Match the purchased cart used for shipping; complimentary display rows
-    // must not change the service label between checkout and its confirmation.
-    // Pickle-only and Ground-shipped carts (shown to customers as "Express shipping").
-    picklesOnly: picklesOnlyCart || isGroundShippingCart(lines),
+    // Match the purchased cart; complimentary display rows don't make a cart pickles-only.
+    picklesOnly: picklesOnlyCart,
     fulfillmentType: fulfillment.type as 'pickup' | 'delivery',
     pickupDate: fulfillment.date,
     pickupLocation: pickup ? `${pickup.name} — ${pickup.address}, ${pickup.city}, ${pickup.state} ${pickup.zip}` : undefined,
@@ -236,12 +239,11 @@ export async function createOrderFromSession(
     deliveryAddress: buildDeliveryAddress(fulfillment) ?? undefined,
     shippingMethod: fulfillment.type === 'delivery' ? fulfillment.shippingMethod ?? 'standard' : undefined,
     shipWeek: fulfillment.type === 'delivery' && isShipWeek(fulfillment.shipWeek) ? fulfillment.shipWeek : undefined,
-    // The same service wording checkout showed for this state and cart.
+    // The same service wording checkout showed for this state and cart (saved with the session).
     shippingLabel: fulfillment.type === 'delivery'
-      ? deliveryServiceLabel(
-        deliveryService(fulfillment.state, picklesOnlyCart, groundShippingKind(lines), isComboBoxCart(lines)),
-        fulfillment.shippingMethod
-      )
+      ? shippingService
+        ? deliveryServiceLabel(shippingService, fulfillment.shippingMethod)
+        : shippingMethodLabel(fulfillment.shippingMethod, picklesOnlyCart)
       : undefined,
   };
   const email = session.email
@@ -256,14 +258,15 @@ export async function createOrderFromSession(
       `INSERT INTO orders
         (id, order_number, customer_name, phone_number, email, order_type,
          pickup_date, pickup_location, delivery_address, shipping_method,
-         total_price, tax, square_payment_id, coupon_code, maintenance_fee, ship_week, status, payment_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'paid')
+         total_price, tax, square_payment_id, coupon_code, maintenance_fee, ship_week, shipping_service, status, payment_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', 'paid')
        ON CONFLICT(square_payment_id) DO NOTHING`
     ).bind(orderId, orderNumber, session.customer_name, session.phone_number, session.email,
       fulfillment.type, fulfillment.date ?? null, fulfillment.locationId ?? null,
       buildDeliveryAddress(fulfillment), fulfillment.type === 'delivery' ? fulfillment.shippingMethod ?? 'standard' : null,
       session.total_amount, session.tax ?? 0, squarePaymentId, session.coupon_code, session.maintenance_fee ?? 0,
-      fulfillment.type === 'delivery' && isShipWeek(fulfillment.shipWeek) ? fulfillment.shipWeek : null),
+      fulfillment.type === 'delivery' && isShipWeek(fulfillment.shipWeek) ? fulfillment.shipWeek : null,
+      shippingService),
     db.prepare(
       `INSERT INTO order_finalizations (order_id, payment_session_id, attempt_id, legacy_repair)
        SELECT id, ?, ?, CASE WHEN id = ? AND ? = 0 THEN 0 ELSE 1 END

@@ -8,6 +8,7 @@ import { PENDING_PAYMENT_KEY, readPendingPayment, rememberPendingPayment } from 
 import { EXPRESS_SWEETS_NOTE } from '@/lib/pricing';
 import CheckoutPage from './page';
 import { invalidateStock } from '@/hooks/useStock';
+import { testRateCard } from '@/test-support/rate-card-fixture';
 
 // Resend dropped Pay requests without waiting in tests; payment-recovery.test covers the real pauses.
 vi.mock('@/lib/payment-recovery', async (importOriginal) => ({
@@ -75,7 +76,11 @@ const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promis
     line1: '123 Main St', line2: '', city: 'Plano', state: 'TX', zip: '75093',
   } });
   if (url === '/api/sold-out-dates') return Response.json({ dates: soldOutDates });
-  if (url === '/api/delivery-pauses') return Response.json({ paused: pausedZones, weekFull, weeks: shipWeeks, ...(currentWeek ? { currentWeek } : {}) });
+  // pausedZones names the old areas; the test rate card's groups are TX, NEAR and FAR (plus BOX).
+  if (url === '/api/delivery-pauses') return Response.json({
+    rateCard: testRateCard(pausedZones.map((zone) => ({ texas: 'TX', nearby: 'NEAR', far: 'FAR' } as Record<string, string>)[zone] ?? zone)),
+    weekFull, weeks: shipWeeks, ...(currentWeek ? { currentWeek } : {}),
+  });
   if (url === '/api/payments/config') return squareConfig();
   throw new Error(`Unexpected test request: ${url}`);
 });
@@ -274,7 +279,7 @@ describe('checkout step counts (pickup vs delivery)', () => {
       ['method_viewed', ''],
       ['delivery_chosen', ''],
       ['delivery_blocked', 'paused'],
-      ['delivery_fee_shown', 'texas'],
+      ['delivery_fee_shown', 'TX'],
     ]);
   });
 
@@ -372,7 +377,7 @@ describe('paused delivery areas (Admin → Production)', () => {
   }
 
   it('turns Delivery off when every area is paused; pickup stays open', async () => {
-    pausedZones = ['texas', 'nearby', 'far'];
+    pausedZones = ['texas', 'nearby', 'far', 'BOX'];
     useCartStore.getState().addItem(getProductById('sweet-malpuri')!, 1, 15);
     await render();
     await click('Continue');
@@ -1078,7 +1083,7 @@ describe.each(['sweet-bobbatlu', 'sweet-kova-bobbatlu'])('%s pickup preparation'
   });
 });
 
-it.each([[1,'5.99','2.06','27.05'],[2,'5.99','3.63','47.62'],[3,'5.99','5.20','68.19']])(
+it.each([[1,'6.99','2.14','28.13'],[2,'6.99','3.71','48.70'],[3,'6.99','5.28','69.27']])(
   'displays the correct shipping and tax for %s pickle jars',async(quantity,shipping,tax,total)=>{
     useCartStore.getState().addItem(getProductById('pickle-gongura-chicken')!,Number(quantity));
     await render();await click('Continue');
@@ -1095,7 +1100,7 @@ describe('nationwide pickle-only delivery', () => {
   it('shows $3.99 Texas shipping from $100 and no operational fee', async () => {
     useCartStore.getState().addItem(getProductById('sweet-malpuri')!, 3, 15);
     await enterDeliveryDetails('TX');
-    expect(host.textContent).toContain('$3.99 Texas shipping on orders of $100.00+');
+    expect(host.textContent).toContain('$3.99 shipping on orders of $100.00+');
     expect(host.textContent).not.toContain('Operational fee');
     expect(host.textContent).toContain('$123.99');
     await enterDeliveryDetails('GA');
@@ -1153,12 +1158,12 @@ describe('nationwide pickle-only delivery', () => {
     });
   });
 
-  it('quietly ships one 10:10 box alone to a far state for $7.99 with no minimum', async () => {
+  it('ships one 10:10 box alone to a far state at the combo rate (it meets the $60 minimum)', async () => {
     useCartStore.getState().addItem(getProductById('sweet-assorted-box')!, 1, 20);
     await enterDeliveryDetails('AZ');
     expect(host.textContent).not.toContain('A minimum product subtotal');
-    expect(host.textContent).toContain('$7.99');
-    expect(host.textContent).toContain('$67.99');
+    expect(host.textContent).toContain('$10.99');
+    expect(host.textContent).toContain('$70.99');
     expect(host.textContent).toContain('Express shipping');
     expect(host.textContent).not.toContain('Standard shipping');
     expect(button('Continue to payment').disabled).toBe(false);
@@ -1173,12 +1178,12 @@ describe('nationwide pickle-only delivery', () => {
     expect(button('Continue to payment').disabled).toBe(false);
   });
 
-  it('treats Florida as nearby: no minimum and $10.99 below $60 for Malpuri only', async () => {
+  it("treats Florida as nearby: no minimum and the group's mix rate for Malpuri only", async () => {
     useCartStore.getState().addItem(getProductById('sweet-malpuri')!, 1, 15);
     await enterDeliveryDetails('FL');
     expect(host.textContent).not.toContain('A minimum product subtotal');
-    expect(host.textContent).toContain('$50.99');
-    expect(host.textContent).toContain('Express shipping (2-day ETA)$10.99');
+    expect(host.textContent).toContain('$49.99');
+    expect(host.textContent).toContain('Express shipping (2-day ETA)$9.99');
     expect(host.textContent).toContain(EXPRESS_SWEETS_NOTE);
     expect(host.textContent).not.toContain('UPS 2nd Day Air');
     expect(button('Continue to payment').disabled).toBe(false);
@@ -1189,8 +1194,8 @@ describe('nationwide pickle-only delivery', () => {
   });
 
   it.each([
-    ['TX', '$3.99', '$51.99', 'Shipping (estimated 1 business day after dispatch)'],
-    ['OK', '$7.99', '$55.99', 'Express shipping (2-day ETA)'],
+    ['TX', '$5.99', '$53.99', 'Shipping (estimated 1 business day after dispatch)'],
+    ['OK', '$7.99', '$55.99', 'Express shipping'],
   ])('ships the Mini Combo Pack to %s for %s', async (state, shipping, total, label) => {
     useCartStore.getState().addItem(getProductById('gift-box-mini-combo')!, 1, undefined, 'Assorted: 8 Malpuri + 8 Malai Khaja');
     await enterDeliveryDetails(state);
@@ -1199,12 +1204,43 @@ describe('nationwide pickle-only delivery', () => {
     expect(button('Continue to payment').disabled).toBe(false);
   });
 
-  it('refuses far-state delivery of the Mini Combo Pack', async () => {
+  it('ships two Mini Combo Packs to a far state at the combo rate', async () => {
     useCartStore.getState().addItem(getProductById('gift-box-mini-combo')!, 2, undefined, 'Assorted: 8 Malpuri + 8 Malai Khaja');
     await enterDeliveryDetails('AZ');
-    expect(host.textContent).toContain('is delivered within Texas and nearby states only');
+    expect(host.textContent).toContain('Express shipping$10.99');
+    expect(host.textContent).toContain('$106.99');
+    expect(button('Continue to payment').disabled).toBe(false);
+  });
+
+  it('refuses the Mini Combo Pack and mixed carts in a box-only group, but ships the 10:10 box there', async () => {
+    useCartStore.getState().addItem(getProductById('gift-box-mini-combo')!, 2, undefined, 'Assorted: 8 Malpuri + 8 Malai Khaja');
+    await enterDeliveryDetails('WY');
+    expect(host.textContent).toContain('Delivery to this state is for orders of only the 10:10 Assorted Box or pickles.');
     expect(button('Continue to payment').disabled).toBe(true);
-    expect(host.textContent).not.toContain('$11.99');
+    expect(host.textContent).not.toContain('$12.99');
+    await unmount();
+    useCartStore.getState().clearCart();
+    useCartStore.getState().addItem(getProductById('sweet-assorted-box')!, 1, 20);
+    await enterDeliveryDetails('WY');
+    expect(host.textContent).toContain('Express shipping$12.99');
+    expect(button('Continue to payment').disabled).toBe(false);
+  });
+
+  it('does not offer the Taste Pack where the 10:10 box cannot be delivered', async () => {
+    useCartStore.getState().addItem(getProductById('sweet-assorted-box')!, 1, 20);
+    await enterDeliveryDetails('ME');
+    expect(host.textContent).toContain("Sorry, we don't deliver to this state yet.");
+    expect(host.textContent).not.toContain('Ships together with your 10:10 box.');
+    await input('#delivery-state', 'GA');
+    expect(host.textContent).toContain('Ships together with your 10:10 box.');
+  });
+
+  it("tells shoppers in a state with no group that it isn't delivered yet", async () => {
+    useCartStore.getState().addItem(getProductById('sweet-malpuri')!, 2, 15);
+    await enterDeliveryDetails('ME');
+    expect(host.textContent).toContain("Sorry, we don't deliver to this state yet.");
+    expect(button('Continue to payment').disabled).toBe(true);
+    expect(host.textContent).not.toContain('Free');
   });
 
   it('applies the pickup-only rule to a $30 box saved in a cart before the rule existed', async () => {
@@ -1231,17 +1267,12 @@ describe('nationwide pickle-only delivery', () => {
     expect(pickupChoice.disabled).toBe(false);
   });
 
-  it('quietly ships a Malai Khaja-only cart to a far state for a flat $10.99 with no minimum', async () => {
+  it('needs the $60 far-state minimum for a Malai Khaja-only cart (no special rate any more)', async () => {
     useCartStore.getState().addItem(getProductById('sweet-malai-khaja')!, 1, 15);
     await enterDeliveryDetails('AZ');
-    expect(host.textContent).not.toContain('A minimum product subtotal');
-    expect(host.textContent).toContain('$10.99');
-    expect(host.textContent).toContain('$50.99');
-    expect(host.textContent).toContain('Express shipping');
-    expect(host.textContent).not.toContain('Standard shipping');
-    expect(host.textContent).not.toContain('UPS 2nd Day Air');
-    expect(host.textContent).toContain(EXPRESS_SWEETS_NOTE);
-    expect(button('Continue to payment').disabled).toBe(false);
+    expect(host.textContent).toContain('A minimum product subtotal of $60.00');
+    expect(host.textContent).toContain('Add $20.00 more');
+    expect(button('Continue to payment').disabled).toBe(true);
   });
 
   it('retains the far-state minimum when sweets are included', async () => {
@@ -1426,10 +1457,10 @@ describe('promo codes and the Taste Pack offer in checkout', () => {
   });
 
   it.each([
-    ['Texas', 'TX', '$3.99', 'Shipping (estimated 1 business day after dispatch)'],
-    ['a nearby state', 'OK', '$6.99', 'Express shipping (2-day ETA)'],
-    ['a far state', 'AZ', '$7.99', 'Express shipping'],
-  ])('offers the Taste Pack with the 10:10 box in %s, at the box rate before and after', async (_zone, state, rate, label) => {
+    ['Texas', 'TX', '$5.99', 'Shipping (estimated 1 business day after dispatch)'],
+    ['a nearby state', 'OK', '$7.99', 'Express shipping'],
+    ['a far state', 'AZ', '$10.99', 'Express shipping'],
+  ])('offers the Taste Pack with the 10:10 box in %s, at the combo rate before and after', async (_zone, state, rate, label) => {
     useCartStore.getState().addItem(getProductById('sweet-assorted-box')!, 1, 20);
     await render();
     expect(tastePackLine()).toBeUndefined(); // no state chosen yet
@@ -1487,8 +1518,8 @@ describe('promo codes and the Taste Pack offer in checkout', () => {
     const choice = Array.from(host.querySelectorAll('button')).find(item => item.querySelector('h3')?.textContent === 'Delivery');
     await act(async () => choice!.click());
     await returnToCart();
-    expect(host.textContent).toContain('Shipping estimate (select a state to confirm)');
-    expect(host.textContent).toContain('$11.99');
+    expect(host.textContent).toContain('Shipping estimate (select a state to confirm)—');
+    expect(host.textContent).not.toContain('Free');
   });
 });
 

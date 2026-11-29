@@ -16,6 +16,8 @@ interface CartStepProps {
   fulfillmentType: FulfillmentType | null;
   deliveryState: string;
   serviceLabel: string;
+  /** The state's group is known, so the fee is real. */
+  shippingKnown: boolean;
   showExpressNote: boolean;
   promoCode: string;
   promoMsg: string;
@@ -60,13 +62,11 @@ export default function CartStep(props: CartStepProps) {
         ))}
         <div className="border-t border-brand-cream-dark pt-3 space-y-1.5">
           <AmountLine label="Subtotal">{formatCurrency(totals.subtotal)}</AmountLine>
-          {fulfillmentType === 'delivery' && (
-            <ShippingCharge
-              label={props.deliveryState.trim() ? props.serviceLabel : 'Shipping estimate (select a state to confirm)'}
-              shipping={totals.shipping}
-              quote={props.shippingQuote}
-            />
-          )}
+          {fulfillmentType === 'delivery' && (props.shippingKnown ? (
+            <ShippingCharge label={props.serviceLabel} shipping={totals.shipping} quote={props.shippingQuote} />
+          ) : (
+            <AmountLine label="Shipping estimate (select a state to confirm)">—</AmountLine>
+          ))}
           {fulfillmentType === 'delivery' && props.showExpressNote && <ExpressSweetsNote />}
           <AmountLine label={salesTaxLineLabel(totals.tax)}>{formatCurrency(totals.tax)}</AmountLine>
           <TotalLine total={totals.total} />

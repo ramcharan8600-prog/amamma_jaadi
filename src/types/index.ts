@@ -51,7 +51,7 @@ export interface Product {
   unavailableVariants?: string[];
   /** Pickup only: checkout and the server refuse delivery for any cart holding it. */
   pickupOnly?: boolean;
-  /** When present, delivery is permitted only to these shipping zones (see getShippingZone). */
+  /** When present, delivery is permitted only to these shipping zones (see getShippingZone). No product uses it since the state-group rate card. */
   deliveryZones?: Array<'texas' | 'nearby' | 'far'>;
   /** When present, delivery is permitted only to these two-letter state codes. */
   deliveryStateCodes?: string[];
@@ -128,6 +128,8 @@ export interface DeliveryDetails {
   country: string;
   /** Shipment week chosen at checkout: its Monday, YYYY-MM-DD. */
   shipWeek?: string;
+  /** The delivery service checkout showed for this state and cart (see DELIVERY_SERVICES). */
+  shippingService?: string;
 }
 
 export type FulfillmentDetails = PickupDetails | DeliveryDetails;
@@ -198,6 +200,8 @@ export interface OrderRecord {
   admin_note?: string | null;
   /** Delivery shipment week (its Monday, YYYY-MM-DD). */
   ship_week?: string | null;
+  /** The delivery service the order was sold with (orders from the state-group rate card on). */
+  shipping_service?: string | null;
   created_at: string;
   /** Present when the query joins order_items (e.g. analytics). */
   order_items?: OrderItemRecord[] | null;

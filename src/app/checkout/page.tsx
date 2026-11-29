@@ -4,7 +4,10 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Clock, ArrowLeft, AlertTriangle, CheckCircle2, Package } from 'lucide-react';
 import { useCartStore } from '@/store/cart';
 import { DELIVERY_STATE_OPTIONS } from '@/lib/pricing';
-import { DELIVERY_ZONE_PAUSED_ERROR } from '@/lib/delivery-pauses';
+import {
+  cartShippingType, DELIVERY_SERVICES, DELIVERY_ZONE_PAUSED_ERROR, groupCartError, groupForState,
+  RATE_CARD_UNAVAILABLE_ERROR, STATE_NOT_SERVED_ERROR, stateDeliveryError, type DeliveryService,
+} from '@/lib/shipping-groups';
 import { DELIVERY_WEEK_FULL_ERROR, SHIP_WEEK_UNAVAILABLE_ERROR } from '@/lib/delivery-limit';
 import { cartLines, trackFunnel } from '@/lib/analytics';
 import {
@@ -28,9 +31,7 @@ import {
   deliveryRestriction,
   deliveryService,
   deliveryServiceLabel,
-  isComboBoxCart,
-  getShippingZone,
-  isSpecialRateState,
+  hasMiniCombo,
 } from '@/lib/pricing';
 import { deliveryTastePackOffer, pickupTastePackOffer } from '@/lib/checkout-offers';
 import PaymentRecoveryPanel from '@/components/checkout/PaymentRecoveryPanel';
@@ -110,7 +111,7 @@ function CheckoutFlow() {
 
   const { mark, flushTrail, trackStep, endFunnelVisit, sessionIdRef, sentRef } = useCheckoutTelemetry();
   const {
-    pausedZones, deliveryWeekFull, deliveryWeeks, currentShipWeek, shipWeek, setShipWeek,
+    rateCard, rateCardLoaded, deliveryWeekFull, deliveryWeeks, currentShipWeek, shipWeek, setShipWeek,
     refreshPausedZones, allDeliveryPaused, deliveryClosed,
   } = useDeliveryAvailability(step, fulfillmentType, trackStep);
   const { soldOutDates, refreshSoldOutDates } = useSoldOutDates(step, fulfillmentType);
@@ -198,8 +199,8 @@ function CheckoutFlow() {
     setPaying, setPaymentError, setPendingPayment, setPaymentRequestActive, completePayment, releasePayment,
   });
 
-  const { subtotal, picklesOnly, groundShipping, totals, shippingQuote } =
-    useCheckoutPricing(mounted, items, fulfillmentType, deliveryState);
+  const { subtotal, picklesOnly, comboBoxesOnly, totals, shippingQuote } =
+    useCheckoutPricing(mounted, items, fulfillmentType, deliveryState, rateCard);
   const resolvedShippingMethod: DeliveryShippingMethod = 'standard';
   useEffect(() => {
     funnelRef.current = { items, total: totals.total, shipping: totals.shipping, tax: totals.tax };
@@ -212,14 +213,17 @@ function CheckoutFlow() {
     // Only a step change should fire; cart edits within a step should not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, mounted]);
-  const service = deliveryService(deliveryState, picklesOnly, groundShipping, isComboBoxCart(items));
+  const service = deliveryService(rateCard, deliveryState, picklesOnly, comboBoxesOnly);
   const serviceLabel = deliveryServiceLabel(service);
   // The owner's ghee / no-preservatives note shows on every delivery order with sweets
   // once a state is chosen; pickle-only orders don't get it (owner, 2026-10-10).
   const showExpressNote = !!deliveryState.trim() && !picklesOnly;
   // Step 4 describes the delivery saved with the payment session.
-  const paymentService = fulfillment?.type === 'delivery'
-    ? deliveryService(fulfillment.state, picklesOnly, groundShipping, isComboBoxCart(items))
+  const savedService = fulfillment?.type === 'delivery' ? fulfillment.shippingService : undefined;
+  const paymentService: DeliveryService | null = fulfillment?.type === 'delivery'
+    ? typeof savedService === 'string' && (DELIVERY_SERVICES as readonly string[]).includes(savedService)
+      ? savedService as DeliveryService
+      : deliveryService(rateCard, fulfillment.state, picklesOnly, comboBoxesOnly)
     : null;
   const nearbyPickup = getNearbyPickup(deliveryState, delivery.zip);
   const pickupLocations = nearbyPickup
@@ -252,19 +256,27 @@ function CheckoutFlow() {
     setStep('details');
   };
 
-  const deliveryMinimumShortfall = isSupportedDeliveryState(deliveryState)
-    ? getDeliveryMinimumShortfall(subtotal, deliveryState, picklesOnly, groundShipping)
+  // The state's group in the rate card: not served, switched off, or not taking
+  // this kind of cart (G6/G8: the 10:10 box and pickles only). Waits for the card.
+  const stateSupported = isSupportedDeliveryState(deliveryState);
+  const stateError = stateSupported && rateCardLoaded ? stateDeliveryError(rateCard, deliveryState) : null;
+  const deliveryGroup = groupForState(rateCard, deliveryState);
+  const cartTypeError = stateSupported && deliveryGroup && !stateError
+    ? groupCartError(deliveryGroup, cartShippingType(picklesOnly, comboBoxesOnly), hasMiniCombo(items))
+    : null;
+  const deliveryMinimumShortfall = stateSupported && !stateError && !cartTypeError
+    ? getDeliveryMinimumShortfall(subtotal, rateCard, deliveryState, picklesOnly)
     : 0;
-  const deliveryMinimumSubtotal = getDeliveryMinimumSubtotal(deliveryState, picklesOnly, groundShipping);
+  const deliveryMinimumSubtotal = getDeliveryMinimumSubtotal(rateCard, deliveryState, picklesOnly);
+  // The fee is only known once the state's group is (never show $0 as "Free" before that).
+  const shippingKnown = Boolean(deliveryGroup) && !stateError;
   // A saved cart keeps each product as it was when added; delivery rules come
   // from the current catalog, as on the server.
   const catalogProducts = items.map((item) => getProductById(item.productId) ?? item.product);
   const pickupOnlyProduct = catalogProducts.find((product) => product.pickupOnly);
   // Pickup-only items block delivery outright; other limits wait for a valid state and minimum.
-  const deliveryStatePaused = isSupportedDeliveryState(deliveryState) && !isSpecialRateState(deliveryState) &&
-    pausedZones.includes(getShippingZone(deliveryState));
-  const deliveryRestrictionMessage = (deliveryStatePaused ? DELIVERY_ZONE_PAUSED_ERROR : null) ?? catalogProducts
-    .map((product) => product.pickupOnly || (isSupportedDeliveryState(deliveryState) && deliveryMinimumShortfall === 0)
+  const deliveryRestrictionMessage = stateError ?? cartTypeError ?? catalogProducts
+    .map((product) => product.pickupOnly || (stateSupported && deliveryMinimumShortfall === 0)
       ? deliveryRestriction(product, deliveryState, subtotal)
       : null)
     .find(Boolean) ?? null;
@@ -284,7 +296,10 @@ function CheckoutFlow() {
   const nextDayProductNames = Array.from(new Set(
     shopItems.filter(item => productPickupLeadDays(item.productId) === bannerLeadDays).map(item => item.product.name)
   )).join(' and ');
-  const tastePackOffer = deliveryTastePackOffer({ items, onPaymentStep: step === 'payment', fulfillmentType, deliveryState });
+  // Not offered where this state or cart can't be delivered (no group, switched off, box-only group).
+  const tastePackOffer = stateError || cartTypeError
+    ? null
+    : deliveryTastePackOffer({ items, onPaymentStep: step === 'payment', fulfillmentType, deliveryState });
   const pickupBounds = getPickupDateBounds(totalPieces, pickupNow, pickupLeadDays);
   const pickupDateError = getPickupDateError(pickupDate, totalPieces, pickupNow, pickupLeadDays, items)
     ?? (soldOutDates.includes(pickupDate) ? SOLD_OUT_DATE_ERROR : null);
@@ -312,17 +327,20 @@ function CheckoutFlow() {
     }
     trackStep('pickup_soonest_sold_out', String(daysBetween(pickupBounds.today, open)));
   }, [step, fulfillmentType, soldOutDates, pickupBounds.min, pickupBounds.today, trackStep]);
-  const deliveryBlock = step !== 'details' || fulfillmentType !== 'delivery' || !isSupportedDeliveryState(deliveryState)
+  const deliveryBlock = step !== 'details' || fulfillmentType !== 'delivery' || !stateSupported || !rateCardLoaded
     ? null
-    : deliveryStatePaused ? 'paused'
+    : stateError === STATE_NOT_SERVED_ERROR ? 'not_served'
+    : stateError ? 'paused'
+    : cartTypeError ? 'cart_type'
     : deliveryMinimumShortfall > 0 ? 'minimum'
     : deliveryRestrictionMessage ? 'restricted'
     : '';
+  const deliveryGroupId = deliveryGroup?.id ?? '';
   useEffect(() => {
     if (deliveryBlock === null) return;
     if (deliveryBlock) trackStep('delivery_blocked', deliveryBlock);
-    else trackStep('delivery_fee_shown', getShippingZone(deliveryState));
-  }, [deliveryBlock, deliveryState, trackStep]);
+    else trackStep('delivery_fee_shown', deliveryGroupId);
+  }, [deliveryBlock, deliveryGroupId, trackStep]);
   // Refresh at the Central-time cutoff or midnight, and when returning to the tab.
   const setPickupNow = pickup.setNow;
   useEffect(() => {
@@ -497,7 +515,8 @@ function CheckoutFlow() {
       setSubmitError(result.error);
       // Sold out since the calendar loaded: show it on the calendar too.
       if (result.error === SOLD_OUT_DATE_ERROR) refreshSoldOutDates();
-      if (result.error === DELIVERY_ZONE_PAUSED_ERROR || result.error === DELIVERY_WEEK_FULL_ERROR || result.error === SHIP_WEEK_UNAVAILABLE_ERROR) {
+      if ([DELIVERY_ZONE_PAUSED_ERROR, STATE_NOT_SERVED_ERROR, RATE_CARD_UNAVAILABLE_ERROR, DELIVERY_WEEK_FULL_ERROR,
+        SHIP_WEEK_UNAVAILABLE_ERROR].includes(result.error)) {
         refreshPausedZones();
       }
     } else {
@@ -554,7 +573,8 @@ function CheckoutFlow() {
     isValidEmail(delivery.email) &&
     delivery.addressLine1.trim() &&
     delivery.city.trim() &&
-    isSupportedDeliveryState(deliveryState) &&
+    stateSupported &&
+    rateCardLoaded &&
     /^\d{5}(?:-\d{4})?$/.test(delivery.zip.trim()) &&
     deliveryMinimumShortfall === 0 &&
     !deliveryRestrictionMessage &&
@@ -603,6 +623,7 @@ function CheckoutFlow() {
           fulfillmentType={fulfillmentType}
           deliveryState={deliveryState}
           serviceLabel={serviceLabel}
+          shippingKnown={shippingKnown}
           showExpressNote={showExpressNote}
           promoCode={promoCode}
           promoMsg={promoMsg}
@@ -683,6 +704,7 @@ function CheckoutFlow() {
           totals={totals}
           shippingQuote={shippingQuote}
           serviceLabel={serviceLabel}
+          shippingKnown={shippingKnown}
           showExpressNote={showExpressNote}
           deliveryWeeks={deliveryWeeks}
           currentShipWeek={currentShipWeek}

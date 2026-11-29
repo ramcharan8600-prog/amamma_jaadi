@@ -1,16 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Loader2, Truck } from 'lucide-react';
-import { NEARBY_STATE_CODES, type ShippingZone } from '@/lib/pricing';
-import { DELIVERY_ZONES } from '@/lib/delivery-pauses';
 import type { DeliveryWeeksStatus } from '@/lib/delivery-limit';
+import type { RateCard } from '@/lib/shipping-groups';
 
-const ZONE_LABELS: Record<ShippingZone, { title: string; detail: string }> = {
-  texas: { title: 'Texas', detail: 'Deliveries within Texas' },
-  nearby: { title: 'Nearby states', detail: NEARBY_STATE_CODES.join(', ') },
-  far: { title: 'Far-away states', detail: 'All other states and DC (Delaware stays open)' },
-};
 
 /**
  * Weekly limit on delivery orders per shipment week (Mon/Tue dispatch). Shoppers
@@ -100,43 +94,32 @@ function WeeklyLimit() {
   );
 }
 
+
 /**
- * Admin → Production: pause delivery to any mix of Texas, nearby states and
- * far-away states, or all delivery at once. Checkout hides delivery to paused
- * areas and the server refuses it. Pickup is never affected.
+ * Admin → Settings: switch delivery on or off for each state group of the
+ * shipping rate card, or all at once. Checkout hides delivery to a group that is
+ * off and the server refuses it. Pickup is never affected. Rates, states and
+ * wording are edited in the Shipping rates panel below.
  */
-export default function DeliveryPausePanel() {
-  const [paused, setPaused] = useState<ShippingZone[]>([]);
-  const [loaded, setLoaded] = useState(false);
+export default function DeliveryPausePanel({ card, onSaved }: {
+  card: RateCard | null | undefined;
+  onSaved: (card: RateCard) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch('/api/delivery-pauses', { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok || !Array.isArray(data.paused)) throw new Error();
-      setPaused(data.paused);
-      setLoaded(true);
-    } catch {
-      setError('Could not load delivery settings.');
-    }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  const save = async (next: ShippingZone[]) => {
+  const save = async (next: RateCard) => {
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/delivery-pauses', {
+      const res = await fetch('/api/admin/rate-card', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paused: next }),
+        body: JSON.stringify({ rateCard: next }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setPaused(Array.isArray(data.paused) ? data.paused : next);
+      if (!res.ok || !data.rateCard) throw new Error(data.error);
+      onSaved(data.rateCard);
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : 'Could not update delivery settings.');
     } finally {
@@ -144,9 +127,10 @@ export default function DeliveryPausePanel() {
     }
   };
 
-  const allPaused = DELIVERY_ZONES.every((zone) => paused.includes(zone));
-  const toggle = (zone: ShippingZone) =>
-    save(paused.includes(zone) ? paused.filter((z) => z !== zone) : [...paused, zone]);
+  const groups = card?.groups ?? [];
+  const allOff = groups.length > 0 && groups.every((g) => !g.enabled);
+  const setAll = (enabled: boolean) => card && save({ groups: card.groups.map((g) => ({ ...g, enabled })) });
+  const toggle = (id: string) => card && save({ groups: card.groups.map((g) => (g.id === id ? { ...g, enabled: !g.enabled } : g)) });
 
   return (
     <section aria-labelledby="delivery-pause-title" className="card p-5 mb-6">
@@ -158,43 +142,46 @@ export default function DeliveryPausePanel() {
         </div>
         <button
           type="button"
-          onClick={() => save(allPaused ? [] : [...DELIVERY_ZONES])}
-          disabled={!loaded || busy}
-          className={`${allPaused ? 'btn-primary' : 'btn-secondary'} text-xs py-2 px-4 disabled:opacity-50`}
+          onClick={() => setAll(allOff)}
+          disabled={!card || busy}
+          className={`${allOff ? 'btn-primary' : 'btn-secondary'} text-xs py-2 px-4 disabled:opacity-50`}
         >
-          {allPaused ? 'Resume all delivery' : 'Pause all delivery'}
+          {allOff ? 'Resume all delivery' : 'Pause all delivery'}
         </button>
       </div>
       <p className="font-body text-xs text-brand-charcoal/60 mb-4">
-        Paused areas can&apos;t choose delivery at checkout. Pickup is not affected. Changes apply right away.
+        A group that is off can&apos;t choose delivery at checkout. Pickup is not affected. Changes apply right away.
       </p>
 
-      <ul className="grid sm:grid-cols-3 gap-3">
-        {DELIVERY_ZONES.map((zone) => {
-          const isPaused = paused.includes(zone);
-          return (
-            <li key={zone}>
-              <label className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer ${isPaused ? 'border-red-300 bg-red-50' : 'border-brand-cream-dark'}`}>
-                <input
-                  type="checkbox"
-                  checked={isPaused}
-                  onChange={() => toggle(zone)}
-                  disabled={!loaded || busy}
-                  className="mt-1 h-4 w-4 accent-brand-maroon"
-                />
-                <span>
-                  <span className="block font-body text-sm font-semibold text-brand-charcoal">
-                    Pause {ZONE_LABELS[zone].title}
-                  </span>
-                  <span className="block font-body text-[11px] text-brand-charcoal/60">{ZONE_LABELS[zone].detail}</span>
-                  <span className={`block font-body text-[11px] font-bold uppercase mt-1 ${isPaused ? 'text-red-600' : 'text-green-700'}`}>
-                    {isPaused ? 'Paused' : 'Open'}
-                  </span>
+      {card === undefined && <p className="font-body text-sm text-brand-charcoal/60">Loading…</p>}
+      {card === null && (
+        <p role="alert" className="font-body text-sm text-red-700 font-semibold">
+          No shipping rates are saved, so delivery is closed. Fill in the Shipping rates panel below.
+        </p>
+      )}
+
+      <ul className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {groups.map((group) => (
+          <li key={group.id}>
+            <label className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer ${group.enabled ? 'border-brand-cream-dark' : 'border-red-300 bg-red-50'}`}>
+              <input
+                type="checkbox"
+                checked={group.enabled}
+                onChange={() => toggle(group.id)}
+                disabled={busy}
+                aria-label={`Delivery to ${group.name}`}
+                className="mt-1 h-4 w-4 accent-brand-maroon"
+              />
+              <span>
+                <span className="block font-body text-sm font-semibold text-brand-charcoal">{group.name}</span>
+                <span className="block font-body text-[11px] text-brand-charcoal/60">{group.states.join(', ') || 'No states'}</span>
+                <span className={`block font-body text-[11px] font-bold uppercase mt-1 ${group.enabled ? 'text-green-700' : 'text-red-600'}`}>
+                  {group.enabled ? 'Delivering' : 'Off'}
                 </span>
-              </label>
-            </li>
-          );
-        })}
+              </span>
+            </label>
+          </li>
+        ))}
       </ul>
 
       {error && <p role="alert" className="font-body text-sm text-red-600 mt-3">{error}</p>}

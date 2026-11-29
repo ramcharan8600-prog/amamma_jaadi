@@ -1,18 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { DELIVERY_ZONES } from '@/lib/delivery-pauses';
-import type { ShippingZone } from '@/lib/pricing';
+import { anyDeliveryOpen, type RateCard } from '@/lib/shipping-groups';
 import type { FulfillmentType } from '@/types';
 import type { Step } from './checkout-types';
 import type { TrackStep } from './useCheckoutTelemetry';
 
 /**
- * Delivery areas paused in Admin → Production, this week's limit, and the
- * shipment weeks the shopper can choose (the server enforces all of them too).
+ * The shipping rate card (state groups switched on or off in Admin → Settings),
+ * this week's limit, and the shipment weeks the shopper can choose (the server
+ * enforces all of them too).
  */
 export function useDeliveryAvailability(step: Step, fulfillmentType: FulfillmentType | null, trackStep: TrackStep) {
-  const [pausedZones, setPausedZones] = useState<ShippingZone[]>([]);
+  const [rateCard, setRateCard] = useState<RateCard | null>(null);
+  // Until the first answer, delivery is neither shown as closed nor priced.
+  const [rateCardLoaded, setRateCardLoaded] = useState(false);
   // This week's delivery orders reached the owner's weekly limit (Admin → Production).
   const [deliveryWeekFull, setDeliveryWeekFull] = useState(false);
   // Shipment weeks the shopper can choose (Mon/Tue dispatch), each open or full.
@@ -24,18 +26,21 @@ export function useDeliveryAvailability(step: Step, fulfillmentType: Fulfillment
     try {
       const res = await fetch('/api/delivery-pauses', { cache: 'no-store' });
       const data = res.ok ? await res.json() : null;
-      if (Array.isArray(data?.paused)) setPausedZones(data.paused);
+      if (data && 'rateCard' in data) {
+        setRateCard(data.rateCard && Array.isArray(data.rateCard.groups) ? data.rateCard : null);
+        setRateCardLoaded(true);
+      }
       if (typeof data?.weekFull === 'boolean') setDeliveryWeekFull(data.weekFull);
       if (Array.isArray(data?.weeks)) setDeliveryWeeks(data.weeks);
       if (typeof data?.currentWeek === 'string') setCurrentShipWeek(data.currentWeek);
     } catch {
-      // The server still refuses a paused delivery at checkout.
+      // The server still prices and checks every delivery at checkout.
     }
   }, []);
   useEffect(() => {
     if (step === 'method' || (step === 'details' && fulfillmentType === 'delivery')) refreshPausedZones();
   }, [step, fulfillmentType, refreshPausedZones]);
-  const allDeliveryPaused = DELIVERY_ZONES.every((zone) => pausedZones.includes(zone));
+  const allDeliveryPaused = rateCardLoaded && !anyDeliveryOpen(rateCard);
   const deliveryClosed = allDeliveryPaused || deliveryWeekFull;
   useEffect(() => {
     if (step === 'method' && deliveryWeekFull && !allDeliveryPaused) trackStep('delivery_week_full');
@@ -47,7 +52,7 @@ export function useDeliveryAvailability(step: Step, fulfillmentType: Fulfillment
   }, [deliveryWeeks, shipWeek]);
 
   return {
-    pausedZones, deliveryWeekFull, deliveryWeeks, currentShipWeek, shipWeek, setShipWeek,
+    rateCard, rateCardLoaded, deliveryWeekFull, deliveryWeeks, currentShipWeek, shipWeek, setShipWeek,
     refreshPausedZones, allDeliveryPaused, deliveryClosed,
   };
 }

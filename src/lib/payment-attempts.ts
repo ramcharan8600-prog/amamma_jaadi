@@ -6,10 +6,11 @@ import { isValidPhone } from '@/lib/contact-validation';
 import { getTotalPieces, isActivePickupLocation } from '@/data/products';
 import { getPickupDateError, getPickupLeadDays } from '@/lib/pickup-date';
 import { isSoldOutDate } from '@/lib/sold-out-dates';
-import { isDeliveryPausedFor } from '@/lib/delivery-pauses';
+import { loadRateCard, RATE_GROUPS_PRICING_POLICY } from '@/lib/rate-card';
+import { cartShippingType, groupCartError, groupForState, stateDeliveryError, type RateCard } from '@/lib/shipping-groups';
 import { isShipWeekOpen, isShipWeek } from '@/lib/delivery-limit';
 import { isBlockedCustomer } from '@/lib/blocked-customers';
-import { calculateOrderTotals, deliveryRestriction, getDeliveryMinimumShortfall, groundShippingKind, isMalpuriKhajaCart, isSupportedDeliveryState, normalizeStateCode, containsAssortedBox, isComboBoxCart } from '@/lib/pricing';
+import { calculateOrderTotals, deliveryRestriction, getDeliveryMinimumShortfall, hasMiniCombo, isSupportedDeliveryState, normalizeStateCode, isComboBoxCart } from '@/lib/pricing';
 import {
   buildSquarePaymentRequest,
   executeSquarePaymentRequest,
@@ -89,14 +90,14 @@ function reviewReply(): PaymentReply {
 
 /**
  * True when a pickup session's date has since been marked sold out, or a
- * delivery session's area has since been paused in admin, or its shipment
- * week filled up while the shopper was paying.
+ * delivery session's state group has since been switched off in admin, or its
+ * shipment week filled up while the shopper was paying.
  */
-async function isSoldOutPickup(db: D1Database, session: Record<string, unknown>): Promise<boolean> {
+async function isSoldOutPickup(db: D1Database, session: Record<string, unknown>, rateCard: RateCard | null): Promise<boolean> {
   try {
     const fulfillment = typeof session.fulfillment_data === 'string' ? JSON.parse(session.fulfillment_data) : session.fulfillment_data;
     if (fulfillment?.type === 'delivery') {
-      return await isDeliveryPausedFor(db, fulfillment.state)
+      return stateDeliveryError(rateCard, fulfillment.state) !== null
         || (isShipWeek(fulfillment.shipWeek) && !await isShipWeekOpen(db, fulfillment.shipWeek));
     }
     return fulfillment?.type === 'pickup' && await isSoldOutDate(db, fulfillment.date);
@@ -106,17 +107,19 @@ async function isSoldOutPickup(db: D1Database, session: Record<string, unknown>)
 }
 
 /** Recheck current checkout requirements only before a session's first charge. */
-function validateUnattemptedSession(session: Record<string, unknown>) {
+function validateUnattemptedSession(session: Record<string, unknown>, rateCard: RateCard | null) {
   try {
     if (!isValidPhone(session.phone_number)) return null;
     const cart = validateCart(typeof session.cart_data === 'string' ? JSON.parse(session.cart_data) : session.cart_data);
     if (!cart.ok) return null;
     const picklesOnly = cart.items.every(({ product }) => product.category === 'pickles');
-    const groundShipping = groundShippingKind(cart.items);
+    const comboBoxesOnly = isComboBoxCart(cart.items);
     const fulfillment = typeof session.fulfillment_data === 'string' ? JSON.parse(session.fulfillment_data) : session.fulfillment_data;
     if (!fulfillment || typeof fulfillment !== 'object' || Array.isArray(fulfillment) ||
         (fulfillment.type !== 'pickup' && fulfillment.type !== 'delivery')) return null;
     const delivery = fulfillment?.type === 'delivery';
+    // A delivery priced before the state-group rate card must start again (pickup prices didn't change).
+    if (delivery && session.pricing_policy !== RATE_GROUPS_PRICING_POLICY) return null;
     // Recheck only before the FIRST charge, including sessions opened before
     // the 1:30 PM cutoff, midnight or this fix. Never interrupt an existing payment's recovery.
     if (!delivery) {
@@ -127,9 +130,13 @@ function validateUnattemptedSession(session: Record<string, unknown>) {
       if (!isActivePickupLocation(fulfillment.locationId)) return null;
     }
     const state = normalizeStateCode(fulfillment.state);
-    if (delivery && (!isSupportedDeliveryState(state) ||
-        getDeliveryMinimumShortfall(cart.subtotal, state, picklesOnly, groundShipping) > 0 ||
-        cart.items.some(item => deliveryRestriction(item.product, state, cart.subtotal)))) return null;
+    if (delivery) {
+      const group = groupForState(rateCard, state);
+      if (!isSupportedDeliveryState(state) || !group ||
+          groupCartError(group, cartShippingType(picklesOnly, comboBoxesOnly), hasMiniCombo(cart.items)) ||
+          getDeliveryMinimumShortfall(cart.subtotal, rateCard, state, picklesOnly) > 0 ||
+          cart.items.some(item => deliveryRestriction(item.product, state, cart.subtotal))) return null;
+    }
     // Honor the benefit saved by create-session when checking the first charge.
     // Re-reading the current coupon would change an already accepted quote.
     const coupon = typeof session.coupon_snapshot === 'string'
@@ -142,13 +149,9 @@ function validateUnattemptedSession(session: Record<string, unknown>) {
           !coupon.bonusItem.trim() || !Number.isSafeInteger(coupon.bonusQty) || coupon.bonusQty < 1) return null;
     }
     const expected = calculateOrderTotals(cart.subtotal, {
-      legacyPickleRates: !['texas_v2', 'texas_v3', 'rate_card_2026_10'].includes(String(session.pricing_policy)),
       picklesOnly,
-      groundShipping,
-      malpuriKhajaOnly: isMalpuriKhajaCart(cart.items),
-      assortedBoxInCart: containsAssortedBox(cart.items),
-      comboBoxesOnly: isComboBoxCart(cart.items),
-      pickleJarCount: cart.items.reduce((sum, item) => sum + (item.product.category === 'pickles' ? item.quantity : 0), 0),
+      comboBoxesOnly,
+      rateCard,
       taxableSubtotal: cart.taxableSubtotal, fulfillmentType: delivery ? 'delivery' : 'pickup',
       deliveryState: delivery ? state : undefined,
     });
@@ -265,8 +268,9 @@ export async function runPaymentAttempt(
   if (!attempt) {
     if (!input.sourceId) return { ...pendingPaymentReply('MISSING_PAYMENT_DETAILS'), httpStatus: 400 };
     // A pickup date sold out, or a delivery area paused, after this checkout opened must not charge either.
-    const canonicalItems = validateUnattemptedSession(session);
-    if (!canonicalItems || await isSoldOutPickup(db, session) || await isBlockedCustomer(db, session.phone_number, session.email)) {
+    const rateCard = await loadRateCard(db);
+    const canonicalItems = validateUnattemptedSession(session, rateCard);
+    if (!canonicalItems || await isSoldOutPickup(db, session, rateCard) || await isBlockedCustomer(db, session.phone_number, session.email)) {
       await db.prepare(
         `UPDATE payment_sessions SET payment_status = 'expired'
          WHERE id = ? AND payment_status = 'pending' AND order_id IS NULL

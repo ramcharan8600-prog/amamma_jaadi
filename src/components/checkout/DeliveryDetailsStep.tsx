@@ -22,6 +22,8 @@ interface DeliveryDetailsStepProps {
   totals: OrderTotals;
   shippingQuote: ShippingQuote;
   serviceLabel: string;
+  /** The state's group is known, so the fee is real. */
+  shippingKnown: boolean;
   showExpressNote: boolean;
   deliveryWeeks: Array<{ week: string; full: boolean }>;
   currentShipWeek: string;
@@ -259,7 +261,7 @@ export default function DeliveryDetailsStep(props: DeliveryDetailsStepProps) {
       )}
 
       {/* No totals while an item can't be delivered here: there is nothing to pay. */}
-      {form.state.trim() && !props.restrictionMessage && (
+      {props.shippingKnown && !props.restrictionMessage && (
         <div className="card p-4 space-y-1.5">
           <AmountLine label="Subtotal">{formatCurrency(totals.subtotal)}</AmountLine>
           <ShippingCharge label={props.serviceLabel} shipping={totals.shipping} quote={props.shippingQuote} />

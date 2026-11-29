@@ -7,39 +7,14 @@
  * drift apart.
  */
 
-import {
-  STANDARD_SHIPPING_THRESHOLD,
-  FAR_SHIPPING_MINIMUM,
-  SHIPPING_TX,
-  TEXAS_DISCOUNTED_SHIPPING_MINIMUM,
-  SHIPPING_TX_DISCOUNTED,
-  SHIPPING_PICKLES_SINGLE,
-  SHIPPING_PICKLES_DOUBLE,
-  SHIPPING_PICKLES_THREE_PLUS,
-  SHIPPING_NEARBY,
-  SHIPPING_FAR,
-  SHIPPING_MALAI_KHAJA_FAR,
-  SHIPPING_MALPURI_KHAJA_NEARBY_BELOW,
-  SHIPPING_MALPURI_KHAJA_NEARBY,
-  SHIPPING_ASSORTED_BOX_TX,
-  SHIPPING_ASSORTED_BOX_NEARBY,
-  SHIPPING_ASSORTED_BOX_FAR,
-  SHIPPING_BOBBATLU_BOX_TX,
-  SHIPPING_BOBBATLU_BOX_NEARBY,
-  SHIPPING_BOBBATLU_BOX_FAR,
-  SHIPPING_MINI_COMBO_TX,
-  SHIPPING_MINI_COMBO_NEARBY,
-  SHIPPING_SURCHARGE_STATE_CODES,
-  SHIPPING_STATE_SURCHARGE,
-  SPECIAL_RATE_STATE_CODES,
-  SHIPPING_SPECIAL_STATE_COMBO_BOX,
-  SHIPPING_SPECIAL_STATE,
-  SPECIAL_STATE_MINIMUM,
-} from '@/lib/constants';
 import type { DeliveryShippingMethod, Product } from '@/types';
+import { ASSORTED_BOX_PRODUCT_ID, BOBBATLU_TASTE_PACK_PRODUCT_ID, MINI_COMBO_PACK_PRODUCT_ID } from '@/data/products';
 import {
-  ASSORTED_BOBBATLU_BOX_PRODUCT_ID, ASSORTED_BOX_PRODUCT_ID, BOBBATLU_TASTE_PACK_PRODUCT_ID, MINI_COMBO_PACK_PRODUCT_ID,
-} from '@/data/products';
+  cartShippingType, DELIVERY_SERVICE_LABELS, groupForState, groupRate, groupService,
+  type DeliveryService, type RateCard,
+} from '@/lib/shipping-groups';
+
+export type { DeliveryService } from '@/lib/shipping-groups';
 
 /**
  * Texas sales tax rate.
@@ -150,14 +125,9 @@ export function getShippingZone(state: string | undefined | null): ShippingZone 
   return 'far';
 }
 
-/** Delaware and any other special-rate state: its own rates and minimum (see SPECIAL_RATE_STATE_CODES). */
-export function isSpecialRateState(state: unknown): boolean {
-  return SPECIAL_RATE_STATE_CODES.includes(normalizeStateCode(state));
-}
-
 /**
- * `standardShipping` is true for carts that do not go UPS 2nd Day Air:
- * pickle-only carts and ground-shipped carts (see isGroundShippingCart).
+ * `standardShipping` is true for carts that do not go UPS 2nd Day Air. Only for
+ * orders saved without a service (see deliveryServiceLabel).
  */
 export function shippingMethodLabel(method: DeliveryShippingMethod | null | undefined, standardShipping = false): string {
   if (method === 'expedited') return 'Expedited — estimated 2 business days in transit';
@@ -166,39 +136,17 @@ export function shippingMethodLabel(method: DeliveryShippingMethod | null | unde
   return standardShipping ? 'Express shipping' : 'UPS 2nd Day Air';
 }
 
-export type DeliveryService = 'texas' | 'standard' | 'express' | 'second-day-air' | 'second-day-air-required';
-
-/**
- * The delivery service customers are told about, in checkout and emails:
- * - Texas: about 1 business day after dispatch.
- * - Pickle-only outside Texas, and Ground-shipped boxes to far states: "Express shipping"
- *   (customers never see "Standard shipping", owner 2026-10-10).
- * - Nearby states: Express shipping (2-day ETA).
- * - Other states: UPS 2nd Day Air, except Malai Khaja-only and Assorted
- *   Box-only carts, which ship Standard at their lower rate.
- */
+/** The delivery service customers are told about for this state and cart (the group's wording). */
 export function deliveryService(
+  card: RateCard | null | undefined,
   state: string | undefined | null,
   picklesOnly: boolean,
-  groundShipping: GroundShippingKind | boolean | undefined,
-  comboBoxesOnly = false
+  comboBoxesOnly: boolean
 ): DeliveryService {
-  const zone = getShippingZone(state);
-  if (zone === 'texas') return 'texas';
-  if (picklesOnly) return 'standard';
-  // Delaware (owner, 2026-11-24): combo boxes ship Express; everything else UPS 2Day Air (Required).
-  if (isSpecialRateState(state)) return comboBoxesOnly ? 'standard' : 'second-day-air-required';
-  if (zone === 'nearby') return 'express';
-  return groundShipping ? 'standard' : 'second-day-air';
+  const group = groupForState(card, state);
+  if (!group) return picklesOnly ? 'standard' : 'second-day-air';
+  return groupService(group, cartShippingType(picklesOnly, comboBoxesOnly));
 }
-
-const DELIVERY_SERVICE_LABELS: Record<DeliveryService, string> = {
-  texas: 'Shipping (estimated 1 business day after dispatch)',
-  standard: 'Express shipping',
-  express: 'Express shipping (2-day ETA)',
-  'second-day-air': 'UPS 2nd Day Air',
-  'second-day-air-required': 'UPS 2Day Air (Required)',
-};
 
 /** The shipping line's label. Orders recorded with a legacy method keep its wording. */
 export function deliveryServiceLabel(
@@ -221,6 +169,8 @@ const ZONE_NAMES: Record<ShippingZone, string> = { texas: 'Texas', nearby: 'near
 /**
  * Why `product` can't be delivered to `state` with this merchandise subtotal,
  * or null when it can. One rule for checkout, create-session and the first charge.
+ * Which states and carts are served at all is the rate card's job (see
+ * stateDeliveryError and groupCartError in shipping-groups).
  */
 export function deliveryRestriction(
   product: Pick<Product, 'name' | 'pickupOnly' | 'deliveryZones' | 'deliveryStateCodes' | 'deliveryOutsideStateMinimum'>,
@@ -230,8 +180,7 @@ export function deliveryRestriction(
   if (product.pickupOnly) {
     return `${product.name} is pickup only. Choose pickup, or remove it from your cart to have your order delivered.`;
   }
-  // Special-rate states (Delaware) take every deliverable product, the Mini Combo Pack included.
-  if (product.deliveryZones && !product.deliveryZones.includes(getShippingZone(state)) && !isSpecialRateState(state)) {
+  if (product.deliveryZones && !product.deliveryZones.includes(getShippingZone(state))) {
     const zones = product.deliveryZones.map((zone) => ZONE_NAMES[zone]).join(' and ');
     return `${product.name} is delivered within ${zones} only. Choose pickup, remove it from your cart, or select an address in ${zones}.`;
   }
@@ -246,53 +195,9 @@ export function deliveryRestriction(
   return null;
 }
 
-export const MALAI_KHAJA_PRODUCT_ID = 'sweet-malai-khaja';
-export const MALPURI_PRODUCT_ID = 'sweet-malpuri';
-
-export type GroundShippingKind = 'malai-khaja' | 'assorted-box' | 'bobbatlu-box' | 'mini-combo';
-
-/**
- * Carts made only of one of these get their own rate (see calculateShippingQuote);
- * adding anything else restores the regular rates. Intentionally quiet: no
- * banner or copy mentions these rates.
- * - Only Malai Khaja: regular Texas rates; nearby states as isMalpuriKhajaCart;
- *   far states a flat $10.99, no minimum.
- * - Only the 10:10 Assorted Box (any number, with or without the Bobbatlu Taste Pack
- *   add-on, which ships at the box's rate): $3.99 Texas, $6.99 nearby, $7.99 far, no minimum (no state extra).
- * - Only the 8:8 Assorted Bobbatlu Box: $4.99 Texas, $9.99 nearby, $9.99 far (far keeps the $60 minimum).
- * - Only the Mini Combo Pack: $3.99 Texas; nearby a flat $7.99; it isn't delivered to far states.
- */
-export function groundShippingKind(items: ReadonlyArray<{ productId: string; quantity?: number }>): GroundShippingKind | undefined {
-  if (items.length === 0) return undefined;
-  const only = (...ids: string[]) => items.every(({ productId }) => ids.includes(productId));
-  if (only(MALAI_KHAJA_PRODUCT_ID)) return 'malai-khaja';
-  if (only(MINI_COMBO_PACK_PRODUCT_ID)) return 'mini-combo';
-  if (only(ASSORTED_BOBBATLU_BOX_PRODUCT_ID)) return 'bobbatlu-box';
-  if (items.some(({ productId }) => productId === ASSORTED_BOX_PRODUCT_ID) &&
-      only(ASSORTED_BOX_PRODUCT_ID, BOBBATLU_TASTE_PACK_PRODUCT_ID)) {
-    return 'assorted-box';
-  }
-  return undefined;
-}
-
-/**
- * Only loose Guntur Malpuri and/or Nellore Malai Khaja (one of them, or a mix): nearby
- * states pay $10.99 under $60 and $9.99 from $60 (owner, 2026-11-03). Elsewhere the
- * Malai Khaja-only rates and the regular rates still apply, so this is not a
- * ground-shipping kind (that would change the far-state service and minimum).
- */
-export function isMalpuriKhajaCart(items: ReadonlyArray<{ productId: string }>): boolean {
-  return items.length > 0 && items.every(({ productId }) => productId === MALPURI_PRODUCT_ID || productId === MALAI_KHAJA_PRODUCT_ID);
-}
-
-/** A 10:10 box mixed with other items: the cart pays the higher of its regular and box rates (owner, 2026-10-12). */
-export function containsAssortedBox(items: ReadonlyArray<{ productId: string }>): boolean {
-  return items.some(({ productId }) => productId === ASSORTED_BOX_PRODUCT_ID);
-}
-
 /**
  * Only the combo boxes: the 10:10 Assorted Box (with or without the Taste Pack add-on)
- * and/or the Mini Combo Pack. Delaware charges these the combo-box rate.
+ * and/or the Mini Combo Pack. They pay the group's combo rate.
  */
 export function isComboBoxCart(items: ReadonlyArray<{ productId: string }>): boolean {
   const boxes = [ASSORTED_BOX_PRODUCT_ID, MINI_COMBO_PACK_PRODUCT_ID];
@@ -300,31 +205,28 @@ export function isComboBoxCart(items: ReadonlyArray<{ productId: string }>): boo
     items.every(({ productId }) => boxes.includes(productId) || productId === BOBBATLU_TASTE_PACK_PRODUCT_ID);
 }
 
-export function isGroundShippingCart(items: ReadonlyArray<{ productId: string; quantity?: number }>): boolean {
-  return groundShippingKind(items) !== undefined;
+/** The cart holds a Mini Combo Pack (some groups take only the 10:10 box). */
+export function hasMiniCombo(items: ReadonlyArray<{ productId: string }>): boolean {
+  return items.some(({ productId }) => productId === MINI_COMBO_PACK_PRODUCT_ID);
 }
 
-/**
- * Pickle-only and box/product-only carts have no minimum, except the 8:8
- * Bobbatlu Box (one box can't ship to a far state); other far-state orders require $60.
- */
+/** The group's minimum product subtotal for this cart; pickles only never have one. */
 export function getDeliveryMinimumSubtotal(
+  card: RateCard | null | undefined,
   state: string | undefined | null,
-  picklesOnly = false,
-  groundShipping: GroundShippingKind | boolean | undefined = false
+  picklesOnly = false
 ): number {
-  if (isSpecialRateState(state) && !picklesOnly) return SPECIAL_STATE_MINIMUM;
-  const waived = picklesOnly || (!!groundShipping && groundShipping !== 'bobbatlu-box');
-  return !waived && getShippingZone(state) === 'far' ? FAR_SHIPPING_MINIMUM : 0;
+  if (picklesOnly) return 0;
+  return groupForState(card, state)?.minimumSubtotal ?? 0;
 }
 
 export function getDeliveryMinimumShortfall(
   subtotal: number,
+  card: RateCard | null | undefined,
   state: string | undefined | null,
-  picklesOnly = false,
-  groundShipping: GroundShippingKind | boolean | undefined = false
+  picklesOnly = false
 ): number {
-  return roundMoney(Math.max(0, getDeliveryMinimumSubtotal(state, picklesOnly, groundShipping) - Math.max(0, subtotal)));
+  return roundMoney(Math.max(0, getDeliveryMinimumSubtotal(card, state, picklesOnly) - Math.max(0, subtotal)));
 }
 
 export interface OrderTotals {
@@ -337,88 +239,53 @@ export interface OrderTotals {
 export interface ShippingOptions {
   fulfillmentType?: 'pickup' | 'delivery';
   picklesOnly?: boolean;
-  /** The cart is only one product or box with its own rate (see groundShippingKind). */
-  groundShipping?: GroundShippingKind;
-  /** The cart is only loose Guntur Malpuri and/or Nellore Malai Khaja (see isMalpuriKhajaCart). */
-  malpuriKhajaOnly?: boolean;
-  /** The cart holds a 10:10 box mixed with other items (see containsAssortedBox). */
-  assortedBoxInCart?: boolean;
-  /** The cart is only combo boxes (see isComboBoxCart); used by Delaware's rates. */
+  /** The cart is only combo boxes (see isComboBoxCart). */
   comboBoxesOnly?: boolean;
-  pickleJarCount?: number;
   deliveryState?: string;
+  /** The state groups and their rates (src/lib/shipping-groups.ts). */
+  rateCard?: RateCard | null;
   shippingMethod?: DeliveryShippingMethod;
   freeDelivery?: boolean;
-  /** Only for quotes saved before the flat pickle rate was introduced. */
-  legacyPickleRates?: boolean;
 }
 
 export interface ShippingQuote {
   shipping: number;
   regularShipping: number;
-  /** Shipping before the Texas $100 step; shown struck through when the step applies. */
+  /** Shipping before the group's lower rate; shown struck through when it applies. */
   referenceShipping: number;
-  /** Shipping saved by the Texas $100 step. */
+  /** Shipping saved by the group's lower rate. */
   savings: number;
-  /** Set when the Texas $100 step lowered the delivery fee. */
+  /** Set when the group's lower rate (e.g. from $100) lowered the delivery fee. */
   discountedShippingMinimum?: number;
 }
 
-/** One quote for the checkout display, session amount, tax, and first charge. */
+/**
+ * One quote for the checkout display, session amount, tax, and first charge: the
+ * rate of the state's group for this cart type. A state in no group quotes $0 —
+ * callers refuse such a delivery before pricing it (stateDeliveryError).
+ */
 export function calculateShippingQuote(subtotal: number, opts: ShippingOptions = {}): ShippingQuote {
   let regularShipping = 0;
-  let texasStep = false;
-  const zone = getShippingZone(opts.deliveryState);
-  if (opts.fulfillmentType === 'delivery') {
-    // The regular rates (owner's rate card, 2026-10-12; nearby flat since 2026-11-03); Texas steps down to $3.99 from $100.
-    const texasRegular = zone === 'texas';
-    const regular = zone === 'texas' ? SHIPPING_TX : zone === 'nearby' ? SHIPPING_NEARBY : SHIPPING_FAR;
-    const box = { texas: SHIPPING_ASSORTED_BOX_TX, nearby: SHIPPING_ASSORTED_BOX_NEARBY, far: SHIPPING_ASSORTED_BOX_FAR }[zone];
-    if (isSpecialRateState(opts.deliveryState) && !opts.legacyPickleRates && !opts.picklesOnly) {
-      // Delaware (owner, 2026-11-24): combo boxes only $12.99, every other cart $14.99 (pickles only: below).
-      regularShipping = opts.comboBoxesOnly ? SHIPPING_SPECIAL_STATE_COMBO_BOX : SHIPPING_SPECIAL_STATE;
-    } else if (opts.picklesOnly) {
-      const jars = Number.isSafeInteger(opts.pickleJarCount) ? (opts.pickleJarCount ?? 1) : 1;
-      regularShipping = opts.legacyPickleRates ? jars >= 3 ? SHIPPING_PICKLES_THREE_PLUS
-        : jars === 2 ? SHIPPING_PICKLES_DOUBLE : SHIPPING_PICKLES_SINGLE
-        : zone === 'texas' ? SHIPPING_TX : SHIPPING_PICKLES_SINGLE;
-      texasStep = zone === 'texas';
-    } else if (opts.groundShipping === 'assorted-box') {
-      regularShipping = box;
-    } else if (opts.groundShipping === 'bobbatlu-box') {
-      regularShipping = { texas: SHIPPING_BOBBATLU_BOX_TX, nearby: SHIPPING_BOBBATLU_BOX_NEARBY, far: SHIPPING_BOBBATLU_BOX_FAR }[zone];
-    } else if (opts.groundShipping === 'mini-combo' && zone === 'texas') {
-      regularShipping = SHIPPING_MINI_COMBO_TX;
-    } else if (opts.groundShipping === 'mini-combo' && zone === 'nearby') {
-      regularShipping = SHIPPING_MINI_COMBO_NEARBY;
-    } else if (opts.groundShipping === 'malai-khaja' && zone === 'far') {
-      regularShipping = SHIPPING_MALAI_KHAJA_FAR;
-    } else if (opts.malpuriKhajaOnly && zone === 'nearby') {
-      regularShipping = subtotal >= STANDARD_SHIPPING_THRESHOLD ? SHIPPING_MALPURI_KHAJA_NEARBY : SHIPPING_MALPURI_KHAJA_NEARBY_BELOW;
-    } else if (opts.assortedBoxInCart && zone !== 'texas') {
-      // A 10:10 box mixed with other items pays the higher of the two rates.
-      regularShipping = Math.max(regular, box);
-    } else {
-      regularShipping = regular;
-      texasStep = texasRegular;
-    }
-    // California, New York, New Jersey, Virginia and Washington pay $1 more on every rate
-    // above, except a 10:10 box-only cart (owner, 2026-10-23).
-    // Pickles-only carts are $6.99 flat in every state outside Texas (owner, 2026-11-24), so no extra.
-    if (!opts.legacyPickleRates && !opts.picklesOnly && opts.groundShipping !== 'assorted-box' && SHIPPING_SURCHARGE_STATE_CODES.includes(normalizeStateCode(opts.deliveryState))) {
-      regularShipping = roundMoney(regularShipping + SHIPPING_STATE_SURCHARGE);
+  let discountedShippingMinimum: number | undefined;
+  let shipping = 0;
+  const group = opts.fulfillmentType === 'delivery' ? groupForState(opts.rateCard, opts.deliveryState) : null;
+  if (group) {
+    const type = cartShippingType(Boolean(opts.picklesOnly), Boolean(opts.comboBoxesOnly));
+    regularShipping = groupRate(group, type);
+    shipping = regularShipping;
+    if (type !== 'pickles' && group.discountFrom != null && group.discountRate != null &&
+        subtotal >= group.discountFrom && regularShipping > group.discountRate) {
+      shipping = group.discountRate;
+      discountedShippingMinimum = group.discountFrom;
     }
   }
-  // Texas regular-rate orders pay $3.99 from $100 (shown as savings on the $5.99 rate).
-  const stepped = texasStep && subtotal >= TEXAS_DISCOUNTED_SHIPPING_MINIMUM && regularShipping > SHIPPING_TX_DISCOUNTED;
-  let shipping = stepped ? SHIPPING_TX_DISCOUNTED : regularShipping;
   if (opts.freeDelivery) shipping = 0;
   return {
     shipping,
     regularShipping,
     referenceShipping: regularShipping,
     savings: roundMoney(regularShipping - shipping),
-    ...(stepped ? { discountedShippingMinimum: TEXAS_DISCOUNTED_SHIPPING_MINIMUM } : {}),
+    ...(discountedShippingMinimum !== undefined ? { discountedShippingMinimum } : {}),
   };
 }
 

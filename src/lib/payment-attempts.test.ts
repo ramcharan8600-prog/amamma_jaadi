@@ -8,6 +8,7 @@ import {
 import { SquarePaymentError, type SquarePaymentRequest } from '@/lib/square';
 import type { createOrderFromSession } from '@/lib/order-service';
 import { toBusinessDateString } from '@/lib/date';
+import { rateCardSeedSql } from '@/test-support/rate-card-fixture';
 
 vi.mock('@opennextjs/cloudflare', () => ({ getCloudflareContext: () => { throw new Error('test'); } }));
 
@@ -72,7 +73,10 @@ beforeEach(() => {
   fixture = createTestD1();
   fixture.sqlite.exec(readFileSync(new URL('./d1-schema.sql', import.meta.url), 'utf8'));
   fixture.sqlite.exec(readFileSync(new URL('./migrations/009-payment-attempts.sql', import.meta.url), 'utf8'));
+  // The made-up test rate card; sessions are priced with it (rate_groups_2026_11).
+  fixture.sqlite.exec(rateCardSeedSql());
   addSession();
+  fixture.sqlite.prepare("UPDATE payment_sessions SET pricing_policy = 'rate_groups_2026_11'").run();
   finalize = vi.fn(async (_db, session, paymentId) => {
     fixture.sqlite.prepare(
       "UPDATE payment_sessions SET order_id = 'test-order', square_payment_id = ?, payment_status = 'completed' WHERE id = ?"
@@ -663,7 +667,7 @@ describe('next-day product rules before a first charge', () => {
   });
 });
 
-it.each([[1,6.99,2.14,28.13],[2,5.99,3.63,47.62],[3,4.99,5.11,67.10]])(
+it.each([[1,6.99,2.14,28.13],[2,6.99,3.71,48.70],[3,6.99,5.28,69.27]])(
   'accepts the new %s-jar shipping quote before charging', async (quantity,shipping,tax,total) => {
     fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=?,tax=?,total_amount=?')
       .run(JSON.stringify([{productId:'pickle-gongura-chicken',quantity,lineTotal:19*quantity}]),
@@ -686,9 +690,9 @@ it('expires an unattempted old pickle shipping quote without sending a charge',a
 
 it.each([
   ['NY', 1, 6.99, 1.57, 27.56],
-  ['NY', 2, 5.99, 3.14, 47.13],
-  ['NY', 3, 4.99, 4.70, 66.69],
-  ['OK', 3, 4.99, 4.70, 66.69],
+  ['NY', 2, 6.99, 3.14, 48.13],
+  ['NY', 3, 6.99, 4.70, 68.69],
+  ['OK', 3, 6.99, 4.70, 68.69],
 ] as const)('permits a %s first charge for %s pickle jars below $80', async (state, quantity, shipping, tax, total) => {
   fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=?,tax=?,total_amount=?')
     .run(JSON.stringify([{ productId: 'pickle-gongura-chicken', quantity, lineTotal: 19 * quantity }]),
@@ -765,28 +769,54 @@ it.each(['TX', 'OK', 'NY'])('refuses a session opened with an old free-shipping 
   expect(execute).not.toHaveBeenCalled();
 });
 
-it('charges a Texas pickle order at the new rate card ($5.99 shipping, taxed)', async () => {
-  fixture.sqlite.prepare(`UPDATE payment_sessions SET cart_data=?, fulfillment_data=?, shipping=5.99, tax=6.43, pricing_policy='rate_card_2026_10', total_amount=84.42`).run(
+it('charges a Texas pickle order at the group pickle rate (taxed)', async () => {
+  fixture.sqlite.prepare(`UPDATE payment_sessions SET cart_data=?, fulfillment_data=?, shipping=6.99, tax=6.52, total_amount=85.51`).run(
     JSON.stringify([{ productId: 'pickle-chicken', quantity: 4 }]), JSON.stringify({ type: 'delivery', state: 'TX' }));
   const execute = vi.fn<(request: SquarePaymentRequest) => Promise<{ paymentId: string; status: string }>>(async () => ({ paymentId: 'PAY-PICKLES', status: 'COMPLETED' }));
   expect(await runPaymentAttempt(fixture.db, { sessionId: 'test-session', sourceId: 'test-token' }, { execute, finalize })).toMatchObject({ success: true });
-  expect(execute.mock.calls[0][0].body.amount_money.amount).toBe(8442);
+  expect(execute.mock.calls[0][0].body.amount_money.amount).toBe(8551);
 });
 
-it('charges a far-state Malai Khaja-only order at the flat $10.99 shipping', async () => {
-  fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=10.99,tax=0,total_amount=50.99')
+it.each(['rate_card_2026_10', 'legacy'])('never charges a delivery priced before the state-group rate card (%s)', async (policy) => {
+  fixture.sqlite.prepare(`UPDATE payment_sessions SET cart_data=?, fulfillment_data=?, shipping=6.99, tax=6.52, total_amount=85.51, pricing_policy=?`).run(
+    JSON.stringify([{ productId: 'pickle-chicken', quantity: 4 }]), JSON.stringify({ type: 'delivery', state: 'TX' }), policy);
+  const execute = vi.fn();
+  expect(await runPaymentAttempt(fixture.db, { sessionId: 'test-session', sourceId: 'test-token' }, { execute, finalize }))
+    .toMatchObject({ code: 'SESSION_EXPIRED', canStartNewSession: true });
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it('still charges a pickup checkout opened before the rate card (pickup prices did not change)', async () => {
+  fixture.sqlite.prepare("UPDATE payment_sessions SET pricing_policy = 'rate_card_2026_10'").run();
+  const execute = vi.fn(async () => ({ paymentId: 'payment-old-pickup', status: 'COMPLETED' }));
+  expect(await runPaymentAttempt(fixture.db, { sessionId: 'test-session', sourceId: 'valid-token' }, { execute, finalize }))
+    .toMatchObject({ success: true, code: 'PAYMENT_COMPLETED' });
+});
+
+it('closes a far-state Malai Khaja order under the $60 minimum without charging', async () => {
+  fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=11.99,tax=0,total_amount=51.99')
     .run(JSON.stringify([{ productId: 'sweet-malai-khaja', quantity: 1, selectedTier: 15, lineTotal: 40 }]),
       JSON.stringify({ type: 'delivery', state: 'NY' }));
-  const execute = vi.fn<(request: SquarePaymentRequest) => Promise<{ paymentId: string; status: string }>>(
-    async () => ({ paymentId: 'payment-malai-khaja', status: 'COMPLETED' }));
+  const execute = vi.fn();
   expect(await runPaymentAttempt(fixture.db,
     { sessionId: 'test-session', sourceId: 'test-token' }, { execute, finalize }))
-    .toMatchObject({ status: 'completed' });
-  expect(execute.mock.calls[0][0].body.amount_money.amount).toBe(5099);
+    .toMatchObject({ code: 'SESSION_EXPIRED' });
+  expect(execute).not.toHaveBeenCalled();
+});
+
+it('closes a mixed cart to a box-only group without charging', async () => {
+  fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=15.99,tax=0,total_amount=140.99')
+    .run(JSON.stringify([{ productId: 'sweet-malai-khaja', quantity: 1, selectedTier: 50, lineTotal: 125 }]),
+      JSON.stringify({ type: 'delivery', state: 'WY' }));
+  const execute = vi.fn();
+  expect(await runPaymentAttempt(fixture.db,
+    { sessionId: 'test-session', sourceId: 'test-token' }, { execute, finalize }))
+    .toMatchObject({ code: 'SESSION_EXPIRED' });
+  expect(execute).not.toHaveBeenCalled();
 });
 
 it.each([
-  ['NY', 10.99, 0, 135.99],
+  ['NY', 11.99, 0, 136.99],
   ['TX', 3.99, 0, 128.99], // Texas $120+ pays the $3.99 shipping fee
 ])('charges a 50-piece Malai Khaja-only order to %s at $%s shipping + $%s fee', async (state, shipping, fee, total) => {
   fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=?,maintenance_fee=?,tax=0,total_amount=?')
@@ -803,9 +833,9 @@ it.each([
 const pack = (productId: string, tier: number, lineTotal: number) => ({ productId, quantity: 1, selectedTier: tier, lineTotal });
 
 it.each([
-  ['Malpuri 15 pcs', 10.99, [pack('sweet-malpuri', 15, 40)]],
+  ['Malpuri 15 pcs', 9.99, [pack('sweet-malpuri', 15, 40)]],
   ['Malpuri 25 pcs', 9.99, [pack('sweet-malpuri', 25, 65)]],
-  ['Malai Khaja 15 pcs', 10.99, [pack('sweet-malai-khaja', 15, 40)]],
+  ['Malai Khaja 15 pcs', 9.99, [pack('sweet-malai-khaja', 15, 40)]],
   ['Malai Khaja 50 pcs', 9.99, [pack('sweet-malai-khaja', 50, 125)]],
   ['Malpuri 15 + Malai Khaja 15 pcs', 9.99, [pack('sweet-malpuri', 15, 40), pack('sweet-malai-khaja', 15, 40)]],
 ] as const)('charges a nearby %s order at $%s shipping', async (name, shipping, items) => {
@@ -824,12 +854,12 @@ describe('paused delivery areas before a first charge', () => {
   function setDeliveryTo(state: string, shipWeek?: string) {
     fixture.sqlite.prepare('UPDATE payment_sessions SET cart_data=?,fulfillment_data=?,shipping=?,maintenance_fee=0,tax=0,total_amount=?')
       .run(JSON.stringify([{ productId: 'sweet-malai-khaja', quantity: 1, selectedTier: 50, lineTotal: 125 }]),
-        JSON.stringify({ type: 'delivery', state, ...(shipWeek ? { shipWeek } : {}) }), 10.99, 135.99);
+        JSON.stringify({ type: 'delivery', state, ...(shipWeek ? { shipWeek } : {}) }), 11.99, 136.99);
   }
 
-  it('closes a delivery checkout whose area was paused after it opened, without charging', async () => {
+  it('closes a delivery checkout whose group was switched off after it opened, without charging', async () => {
     setDeliveryTo('NY');
-    fixture.sqlite.prepare("INSERT INTO delivery_pauses (zone) VALUES ('far')").run();
+    fixture.sqlite.prepare("UPDATE shipping_groups SET enabled = 0 WHERE id = 'FAR'").run();
     const execute = vi.fn();
     expect(await runPaymentAttempt(fixture.db,
       { sessionId: 'test-session', sourceId: 'never-send-token' }, { execute, finalize }))
@@ -837,9 +867,20 @@ describe('paused delivery areas before a first charge', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
-  it('still charges a delivery to an area that is not paused', async () => {
+  it('closes every delivery checkout when the rate card is gone, without charging', async () => {
     setDeliveryTo('NY');
-    fixture.sqlite.prepare("INSERT INTO delivery_pauses (zone) VALUES ('texas')").run();
+    fixture.sqlite.prepare('DELETE FROM shipping_group_states').run();
+    fixture.sqlite.prepare('DELETE FROM shipping_groups').run();
+    const execute = vi.fn();
+    expect(await runPaymentAttempt(fixture.db,
+      { sessionId: 'test-session', sourceId: 'never-send-token' }, { execute, finalize }))
+      .toMatchObject({ code: 'SESSION_EXPIRED', canStartNewSession: true });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('still charges a delivery to a group that is switched on', async () => {
+    setDeliveryTo('NY');
+    fixture.sqlite.prepare("UPDATE shipping_groups SET enabled = 0 WHERE id = 'TX'").run();
     const execute = vi.fn(async () => ({ paymentId: 'payment-open-area', status: 'COMPLETED' }));
     expect(await runPaymentAttempt(fixture.db,
       { sessionId: 'test-session', sourceId: 'valid-token' }, { execute, finalize }))

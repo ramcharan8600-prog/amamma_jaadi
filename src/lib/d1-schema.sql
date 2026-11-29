@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS orders (
   -- Owner's private note (migration 026): admin pages and the prep email only
   admin_note TEXT,
   -- Delivery shipment week chosen at checkout, its Monday (migration 029)
-  ship_week TEXT
+  ship_week TEXT,
+  -- The delivery service the order was sold with (migration 030; DELIVERY_SERVICES)
+  shipping_service TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_orders_ship_week ON orders(ship_week);
 
@@ -344,7 +346,8 @@ CREATE TABLE IF NOT EXISTS shippo_self_tests (
   ran_at TEXT
 );
 
--- Delivery areas paused in Admin → Production (migration 023).
+-- Delivery areas paused in Admin → Production (migration 023). Unused since the
+-- state-group rate card (migration 030) gave every group its own on/off switch.
 CREATE TABLE IF NOT EXISTS delivery_pauses (
   zone TEXT PRIMARY KEY CHECK (zone IN ('texas', 'nearby', 'far')),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -377,3 +380,32 @@ CREATE TABLE IF NOT EXISTS checkout_funnel (
   PRIMARY KEY (visit_id, step)
 );
 CREATE INDEX IF NOT EXISTS idx_checkout_funnel_created ON checkout_funnel(created_at);
+
+-- Shipping rate card by state groups (migration 030). Rows come from the private
+-- seed in docs/internal and Admin → Settings → Shipping rates.
+CREATE TABLE IF NOT EXISTS shipping_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+  combo_rate REAL NOT NULL,
+  mix_rate REAL NOT NULL,
+  pickles_rate REAL NOT NULL,
+  minimum_subtotal REAL NOT NULL DEFAULT 0,
+  discount_from REAL,
+  discount_rate REAL,
+  combo_service TEXT NOT NULL,
+  mix_service TEXT NOT NULL,
+  pickles_service TEXT NOT NULL,
+  -- Which carts the group takes (G6/G8: the 10:10 box and pickles only).
+  allow_combo INTEGER NOT NULL DEFAULT 1 CHECK (allow_combo IN (0, 1)),
+  allow_mini_combo INTEGER NOT NULL DEFAULT 1 CHECK (allow_mini_combo IN (0, 1)),
+  allow_mix INTEGER NOT NULL DEFAULT 1 CHECK (allow_mix IN (0, 1)),
+  allow_pickles INTEGER NOT NULL DEFAULT 1 CHECK (allow_pickles IN (0, 1)),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS shipping_group_states (
+  state TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL REFERENCES shipping_groups(id) ON DELETE CASCADE
+);
