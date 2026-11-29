@@ -129,7 +129,7 @@ function canonicalPaidLines(session: PaymentSessionRow): CanonicalLine[] {
     }
     const amount = cents(item.lineTotal, 'cart amount');
     if (amount <= 0) throw new Error('Paid session has empty item amount; manual review required');
-    return { productId: product.id, name: variant ? `${product.name} (${variant})` : product.name,
+    return { productId: product.id, name: variant && variant !== product.classicVariant ? `${product.name} (${variant})` : product.name,
       quantity: item.quantity, selectedTier: tier, lineTotal: amount / 100,
       tracked: isStockTracked(product) };
   });
@@ -213,7 +213,10 @@ export async function createOrderFromSession(
   // keep the plain name for reports.
   const emailItems: Array<{ name: string; quantity: number; price: number; details?: string[] }> = lines.map((line) => ({
     name: line.name, quantity: line.quantity, price: line.lineTotal,
-    details: getProductById(line.productId)?.emailDetails ?? packPiecesLine(line.selectedTier, line.quantity),
+    // A box with another contents choice (its name says it) has no fixed contents list.
+    details: line.name !== getProductById(line.productId)?.name && getProductById(line.productId)?.variantOptions?.length
+      ? undefined
+      : getProductById(line.productId)?.emailDetails ?? packPiecesLine(line.selectedTier, line.quantity),
   }));
   if (bonus) emailItems.push({ name: `${bonus.bonusQty} complimentary ${bonus.bonusItem} (FREE)`, quantity: 1, price: 0 });
   const picklesOnlyCart = lines.length > 0 && lines.every((line) => getProductById(line.productId)?.category === 'pickles');

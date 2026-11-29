@@ -158,8 +158,9 @@ export const useCartStore = create<CartState>()(
           // Box contents that are gone move to today's first choice
           // (the Mini Combo's 16 pcs Guntur Malpuri → the 8 + 8 mix, same price).
           const choices = product.variantOptions;
-          const selectedVariant = choices?.length && item.selectedVariant != null
-            && !choices.includes(currentVariant(product, item.selectedVariant)) ? choices[0] : item.selectedVariant;
+          // A box saved before it had choices (the 10:10 box until 2026-11-29) gets the first one.
+          const selectedVariant = choices?.length && (item.selectedVariant == null
+            || !choices.includes(currentVariant(product, item.selectedVariant))) ? product.classicVariant ?? choices[0] : item.selectedVariant;
           return [{ ...item, product, selectedTier, selectedVariant, lineTotal: computeLineTotal(product, item.quantity, selectedTier) }];
         }),
       }),

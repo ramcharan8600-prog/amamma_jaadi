@@ -50,12 +50,16 @@ it('offers the Special Edition Assorted Box as a single 20-piece, $60 box with b
   try{
     expect(host.querySelector('h3')?.textContent).toBe('Assorted Box — Malpuri & Malai Khaja');
     expect(host.querySelector('span.-rotate-45')?.textContent).toBe('Special Edition');
-    expect(Array.from(host.querySelectorAll('option')).map(o=>o.textContent)).toEqual(['20 pcs — $60.00']);
+    // Contents choices first (owner, 2026-11-29), then the one 20-piece size.
+    expect(Array.from(host.querySelectorAll('option')).map(o=>o.textContent)).toEqual([
+      '10:10 Assorted: 10 Malpuri + 10 Malai Khaja', '20 pcs Guntur Malpuri', '20 pcs Nellore Malai Khaja', '20 pcs — $60.00']);
+    expect(host.textContent).toContain('Choose contents');
+    expect(host.textContent).toContain('Same price for every option.');
     expect(Array.from(host.querySelectorAll('strong')).map(s=>s.textContent))
-      .toEqual(['your 10:10 sweet cravings', '10 Guntur Malpuri', '10 Nellore Malai Khaja']);
+      .toEqual(['your 10:10 sweet cravings', '10 Guntur Malpuri + 10 Nellore Malai Khaja', '20 Guntur Malpuri', '20 Nellore Malai Khaja']);
     const lines=Array.from(host.querySelectorAll('p span.block')).map(s=>s.textContent);
-    expect(lines).toEqual(['Made for your 10:10 sweet cravings', '• 10 Guntur Malpuri', '• 10 Nellore Malai Khaja',
-      'Shipping throughout the USA.']);
+    expect(lines).toEqual(['Made for your 10:10 sweet cravings. Choose your 20 pieces:', '• 10 Guntur Malpuri + 10 Nellore Malai Khaja',
+      '• or 20 Guntur Malpuri', '• or 20 Nellore Malai Khaja', 'Shipping throughout the USA.']);
     expect(host.querySelector('p.line-clamp-2')).toBeNull();
     expect(host.textContent).not.toContain('**');
     expect(Array.from(host.querySelectorAll('img')).map(img=>img.getAttribute('src'))).toEqual([
@@ -65,6 +69,24 @@ it('offers the Special Edition Assorted Box as a single 20-piece, $60 box with b
     expect(host.textContent).toContain('Gift Box');
     expect(host.textContent).not.toContain('/pc');
     expect(host.querySelector('button')?.disabled).toBe(false);
+  }finally{await cleanup();}
+});
+
+it('adds the 10:10 box with the chosen contents, the classic 10 + 10 first',async()=>{
+  const {host,cleanup}=await renderAssorted({});
+  try{
+    const add=()=>host.querySelector('button')!;
+    await act(async()=>add().click());
+    const contents=host.querySelector('select')!;
+    await act(async()=>{
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value')!.set!.call(contents,'20 pcs Guntur Malpuri');
+      contents.dispatchEvent(new Event('change',{bubbles:true}));
+    });
+    await act(async()=>add().click());
+    expect(useCartStore.getState().items.map(i=>[i.selectedVariant,i.quantity,i.selectedTier,i.lineTotal])).toEqual([
+      ['10:10 Assorted: 10 Malpuri + 10 Malai Khaja',1,20,60],
+      ['20 pcs Guntur Malpuri',1,20,60],
+    ]);
   }finally{await cleanup();}
 });
 

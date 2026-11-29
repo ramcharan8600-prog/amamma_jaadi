@@ -74,7 +74,9 @@ export function validateCart(input: unknown): CartValidationResult {
 
     let selectedVariant: string | undefined;
     if (product.variantOptions?.length) {
-      const variant = typeof raw.selectedVariant === 'string' ? currentVariant(product, raw.selectedVariant) : null;
+      const sent = typeof raw.selectedVariant === 'string' ? raw.selectedVariant
+        : raw.selectedVariant == null ? product.classicVariant : undefined;
+      const variant = typeof sent === 'string' ? currentVariant(product, sent) : null;
       if (variant === null || !product.variantOptions.includes(variant)) {
         return invalid(`Please choose the contents for ${product.name}.`);
       }

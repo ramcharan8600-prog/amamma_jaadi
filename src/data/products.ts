@@ -122,7 +122,7 @@ export const PRODUCTS: Product[] = [
     // **…** renders bold; each new line starts a line on the card and "* " makes
     // it a bullet. Markers are stripped for search engines.
     description:
-      'Made for **your 10:10 sweet cravings**\n* **10 Guntur Malpuri**\n* **10 Nellore Malai Khaja**\nShipping throughout the USA.',
+      'Made for **your 10:10 sweet cravings**. Choose your 20 pieces:\n* **10 Guntur Malpuri + 10 Nellore Malai Khaja**\n* or **20 Guntur Malpuri**\n* or **20 Nellore Malai Khaja**\nShipping throughout the USA.',
     category: 'sweets',
     // 20 pieces for $60 ($3/pc). Orders placed before 2026-10-12 hold the 22-piece
     // 11:11 box; the production sheet counts those by their own size.
@@ -138,6 +138,10 @@ export const PRODUCTS: Product[] = [
       alt: 'Assorted Box open with individually wrapped Malpuri and Malai Khaja',
     }],
     quantityOptions: [20],
+    // Contents choices, same price (owner, 2026-11-29). The chosen one is saved in the
+    // order line's name, so the kitchen list counts it; the first is the classic 10 + 10.
+    variantOptions: ['10:10 Assorted: 10 Malpuri + 10 Malai Khaja', '20 pcs Guntur Malpuri', '20 pcs Nellore Malai Khaja'],
+    classicVariant: '10:10 Assorted: 10 Malpuri + 10 Malai Khaja',
     inStock: true,
     prepNotice: 'Made fresh every day.',
     prepNoticeTone: 'fresh',

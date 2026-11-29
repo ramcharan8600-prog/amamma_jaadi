@@ -459,6 +459,41 @@ it('lists the Assorted Box contents under the item in the email and keeps the pl
   }
 });
 
+it('saves a 10:10 box with 20 Malpuri under its choice, without the 10 + 10 contents lines', async () => {
+  const { db, sqlite, session } = setup({
+    cart_data: [{ productId: 'sweet-assorted-box', quantity: 1, selectedTier: 20, selectedVariant: '20 pcs Guntur Malpuri', lineTotal: 60 }],
+    fulfillment_data: { type: 'delivery', addressLine1: '100 Test St', city: 'New York', state: 'NY', zip: '10001', country: 'USA', shippingMethod: 'standard' },
+    total_amount: 69.99, tax: 0, shipping: 9.99, coupon_code: null,
+  });
+  try {
+    await createOrderFromSession(db, session, 'PAY-ASSORTED-2222');
+    const outbox = sqlite.prepare('SELECT html FROM email_outbox').get();
+    expect(outbox?.html).toContain('Assorted Box — Malpuri &amp; Malai Khaja (20 pcs Guntur Malpuri)');
+    expect(outbox?.html).not.toContain('• 10 Guntur Malpuri');
+    expect(sqlite.prepare('SELECT product_name FROM order_items').get())
+      .toEqual({ product_name: 'Assorted Box — Malpuri & Malai Khaja (20 pcs Guntur Malpuri)' });
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('keeps the plain name and the 10 + 10 lines for the classic 10:10 choice', async () => {
+  const { db, sqlite, session } = setup({
+    cart_data: [{ productId: 'sweet-assorted-box', quantity: 1, selectedTier: 20, selectedVariant: '10:10 Assorted: 10 Malpuri + 10 Malai Khaja', lineTotal: 60 }],
+    fulfillment_data: { type: 'delivery', addressLine1: '100 Test St', city: 'New York', state: 'NY', zip: '10001', country: 'USA', shippingMethod: 'standard' },
+    total_amount: 69.99, tax: 0, shipping: 9.99, coupon_code: null,
+  });
+  try {
+    await createOrderFromSession(db, session, 'PAY-ASSORTED-3333');
+    const outbox = sqlite.prepare('SELECT html FROM email_outbox').get();
+    expect(outbox?.html).toContain('• 10 Guntur Malpuri');
+    expect(sqlite.prepare('SELECT product_name FROM order_items').get())
+      .toEqual({ product_name: 'Assorted Box — Malpuri & Malai Khaja' });
+  } finally {
+    sqlite.close();
+  }
+});
+
 it('shows how many pieces each sweet pack holds under the item in the confirmation email', async () => {
   const { db, sqlite, session } = setup({
     cart_data: [

@@ -63,6 +63,20 @@ it('counts the 10:10 box as 10 + 10, and a box ordered as the old 22-piece 11:11
   ]);
 });
 
+it('counts a 10:10 box with chosen contents by its choice (20 Malpuri or 20 Malai Khaja)', () => {
+  const sheet = productionSheet([
+    line('Assorted Box — Malpuri & Malai Khaja (20 pcs Guntur Malpuri)', 2, 20),
+    line('Assorted Box — Malpuri & Malai Khaja (20 pcs Nellore Malai Khaja)', 1, 20),
+    line('Assorted Box — Malpuri & Malai Khaja', 1, 20),
+  ]);
+  expect(sheet.sweets).toEqual([{ sweet: 'Malpuri', pieces: 50 }, { sweet: 'Malai Khaja', pieces: 30 }]);
+  expect(sheet.items).toEqual([
+    { label: 'Assorted Box — Malpuri & Malai Khaja', count: 1, unit: 'box' },
+    { label: 'Assorted Box — Malpuri & Malai Khaja (20 pcs Guntur Malpuri)', count: 2, unit: 'boxes' },
+    { label: 'Assorted Box — Malpuri & Malai Khaja (20 pcs Nellore Malai Khaja)', count: 1, unit: 'box' },
+  ]);
+});
+
 it('counts the 6-piece pickup Taste Pack as 6 Bobbatlu', () => {
   expect(productionSheet([line('Bobbatlu Taste Pack', 2, 6)]).sweets)
     .toEqual(expect.arrayContaining([{ sweet: 'Bobbatlu', pieces: 12 }]));

@@ -40,6 +40,11 @@ export interface Product {
    * box is packed correctly.
    */
   variantOptions?: string[];
+  /**
+   * The choice a cart line without one means: the box's contents before it had
+   * choices (the 10:10 box's 10 + 10). Saved orders keep the plain product name for it.
+   */
+  classicVariant?: string;
   /** Earlier wording of a variantOptions entry → its current wording (saved carts and open checkouts). */
   renamedVariants?: Record<string, string>;
   /** variantOptions entries that can't be bought right now: shown greyed out as (Sold out), refused at checkout. */

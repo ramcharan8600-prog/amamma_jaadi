@@ -75,6 +75,10 @@ export function productionSheet(
       if (tier) addPieces([[LOOSE_SWEET[product.id], tier]], quantity);
       label = tier ? `${product.name} (${tier} pcs)` : product.name;
       units = ['pack', 'packs'];
+    } else if (contents && piecesIn(contents).length > 0) {
+      // A box with chosen contents ("20 pcs Guntur Malpuri") counts what was chosen.
+      addPieces(piecesIn(contents), quantity);
+      units = ['box', 'boxes'];
     } else if (product?.emailDetails?.some(isContentsLine)) {
       // Fixed assorted boxes list their contents for emails ("• 10 Guntur Malpuri").
       // A box ordered in an older size (the 22-piece 11:11 box) is scaled to its own size.

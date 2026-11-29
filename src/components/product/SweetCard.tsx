@@ -5,7 +5,7 @@ import Image from 'next/image';
 import { ShoppingBag, Eye, CreditCard, Clock, Sparkles, Gift } from 'lucide-react';
 import { Product } from '@/types';
 import { useCartStore } from '@/store/cart';
-import { calculateSweetPrice, isBobbatluProduct, isBoxStockProduct, isFixedPriceBox, isPieceStockSweet, regularSweetPrice } from '@/data/products';
+import { calculateSweetPrice, isBobbatluProduct, isBoxStockProduct, isFixedPriceBox, isPieceStockSweet, isVariantAvailable, regularSweetPrice } from '@/data/products';
 import { useStock } from '@/hooks/useStock';
 import { formatCurrency, strikeThrough } from '@/lib/utils';
 import { renderDescription } from '@/lib/description';
@@ -29,6 +29,11 @@ export default function SweetCard({ product, eager = false }: SweetCardProps) {
   const tiers = product.quantityOptions || [16, 25, 50];
   const [selectedTier, setSelectedTier] = useState(tiers[0]);
   const quantityId = useId();
+  // A boxed sweet with contents choices (the 10:10 box: 10 + 10, 20 Malpuri or 20 Malai Khaja).
+  const variants = product.variantOptions ?? [];
+  const openVariants = variants.filter((v) => isVariantAvailable(product, v));
+  const [selectedVariant, setSelectedVariant] = useState(openVariants[0] ?? variants[0]);
+  const contentsId = useId();
   const [added, setAdded] = useState(false);
   const addItem = useCartStore((s) => s.addItem);
   const isBobbatlu = isBobbatluProduct(product.id);
@@ -56,13 +61,14 @@ export default function SweetCard({ product, eager = false }: SweetCardProps) {
   const boxLimit = isAssortedBox && loaded && count !== null ? count : null;
   const smallestTier = Math.min(...tiers);
   const soldOut = !product.inStock || (boxLimit !== null && boxLimit <= 0)
-    || (isPieceSweet && loaded && count !== null && count < smallestTier);
+    || (isPieceSweet && loaded && count !== null && count < smallestTier)
+    || (variants.length > 0 && openVariants.length === 0);
   const limitReached = !soldOut && ((boxLimit !== null && boxesInCart >= boxLimit) || !tierAvailable(selectedTier));
   const lowStock = !soldOut && boxLimit !== null && boxLimit <= 5;
 
   const handleAdd = () => {
     if (soldOut || limitReached) return;
-    addItem(product, 1, selectedTier);
+    addItem(product, 1, selectedTier, variants.length > 0 ? selectedVariant : undefined);
     setAdded(true);
     setTimeout(() => setAdded(false), 1500);
   };
@@ -156,6 +162,30 @@ export default function SweetCard({ product, eager = false }: SweetCardProps) {
               <p className="font-body text-xs text-amber-800">{prepNotice}</p>
             </div>
           ))}
+
+        {variants.length > 0 && (
+          <div>
+            <label htmlFor={contentsId} className="label-text">Choose contents</label>
+            <select
+              id={contentsId}
+              value={selectedVariant}
+              onChange={(e) => setSelectedVariant(e.target.value)}
+              disabled={soldOut}
+              className="input-field"
+            >
+              {variants.map((v) => (
+                <option key={v} value={v} disabled={!isVariantAvailable(product, v)}>
+                  {v}{isVariantAvailable(product, v) ? '' : ' (Sold out)'}
+                </option>
+              ))}
+            </select>
+            {openVariants.length > 1 && (
+              <p className="font-body text-xs text-brand-charcoal/50 mt-1">
+                Same price for every option.
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Tier Selection */}
         <div>
