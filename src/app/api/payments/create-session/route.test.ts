@@ -28,7 +28,8 @@ const mocks = vi.hoisted(() => {
       weeks: [] as Array<{ week: string; days: string; used: number; full: boolean }>,
       allFull: false,
     })),
-    isBlockedCustomer: vi.fn<(db: unknown, phone: unknown, email?: unknown) => Promise<boolean>>(async () => false),
+    isBlockedCustomer: vi.fn<(db: unknown, phone: unknown, email?: unknown, address?: unknown) => Promise<boolean>>(async () => false),
+    blockedCustomerMatch: vi.fn<(db: unknown, phone: unknown, email?: unknown, address?: unknown) => Promise<'customer' | 'street' | null>>(async () => null),
   };
 });
 
@@ -68,6 +69,7 @@ vi.mock('@/lib/delivery-limit', async (importOriginal) => {
 vi.mock('@/lib/blocked-customers', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/blocked-customers')>(),
   isBlockedCustomer: mocks.isBlockedCustomer,
+  blockedCustomerMatch: mocks.blockedCustomerMatch,
 }));
 
 import { POST } from './route';
@@ -921,16 +923,26 @@ describe('state groups of the rate card', () => {
 
 describe('blocked customers', () => {
   it('refuses a blocked phone number with the owner\'s message before storing a session, for pickup and delivery', async () => {
-    mocks.isBlockedCustomer.mockImplementation(async (_db: unknown, phone: unknown) => phone === '2145550100');
+    mocks.blockedCustomerMatch.mockImplementation(async (_db: unknown, phone: unknown) => (phone === '2145550100' ? 'customer' : null));
     for (const fulfillment of [pickup, delivery('TX')]) {
       const response = await post(checkout([sweet], fulfillment));
       expect(response.status).toBe(403);
       expect((await response.json()).error).toBe('You have been added to the blocked list due to your unprofessional behaviour with our team.');
     }
     expect(mocks.inserts).toHaveLength(0);
-    expect(mocks.isBlockedCustomer).toHaveBeenCalledWith(expect.anything(), '2145550100', 'checkout@example.com', expect.toBeOneOf([null, expect.objectContaining({ zip: '75075' })]));
-    mocks.isBlockedCustomer.mockResolvedValue(false);
+    expect(mocks.blockedCustomerMatch).toHaveBeenCalledWith(expect.anything(), '2145550100', 'checkout@example.com', expect.toBeOneOf([null, expect.objectContaining({ zip: '75075' })]));
+    mocks.blockedCustomerMatch.mockResolvedValue(null);
     expect((await post(checkout([sweet], pickup))).status).toBe(201);
+  });
+
+  it('tells shoppers on a blocked street that deliveries there are paused', async () => {
+    mocks.blockedCustomerMatch.mockResolvedValue('street');
+    const response = await post(checkout([sweet], delivery('TX')));
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toBe(
+      "Sorry, we've paused deliveries to this street. We received payment disputes on orders that were delivered here. Pickup in Dallas is still available. We apologise for the inconvenience.");
+    expect(mocks.inserts).toHaveLength(0);
+    mocks.blockedCustomerMatch.mockResolvedValue(null);
   });
 });
 

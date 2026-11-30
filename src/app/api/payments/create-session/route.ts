@@ -8,7 +8,7 @@ import { SOLD_OUT_DATE_ERROR, isSoldOutDate } from '@/lib/sold-out-dates';
 import { loadRateCard, RATE_GROUPS_PRICING_POLICY } from '@/lib/rate-card';
 import { cartShippingType, groupCartError, groupForState, groupService, stateDeliveryError, STATE_NOT_SERVED_ERROR, type DeliveryService, type RateCard } from '@/lib/shipping-groups';
 import { DELIVERY_WEEK_FULL_ERROR, SHIP_WEEK_UNAVAILABLE_ERROR, deliveryWeeksStatus, firstOpenWeek } from '@/lib/delivery-limit';
-import { BLOCKED_CUSTOMER_MESSAGE, isBlockedCustomer } from '@/lib/blocked-customers';
+import { BLOCKED_CUSTOMER_MESSAGE, BLOCKED_STREET_MESSAGE, blockedCustomerMatch } from '@/lib/blocked-customers';
 import {
   calculateOrderTotals,
   calculateShippingQuote,
@@ -88,7 +88,8 @@ export async function POST(request: NextRequest) {
     const rawPlace = body.fulfillment && typeof body.fulfillment === 'object' ? body.fulfillment as Record<string, unknown> : null;
     const blockedAddress = rawPlace?.type === 'delivery'
       ? { line1: rawPlace.addressLine1, line2: rawPlace.addressLine2, zip: rawPlace.zip } : null;
-    if (await isBlockedCustomer(getDb(), phone, email, blockedAddress)) return fail(BLOCKED_CUSTOMER_MESSAGE, 403);
+    const blocked = await blockedCustomerMatch(getDb(), phone, email, blockedAddress);
+    if (blocked) return fail(blocked === 'street' ? BLOCKED_STREET_MESSAGE : BLOCKED_CUSTOMER_MESSAGE, 403);
 
     // Stock for tracked products (pickles). Products with no row are untracked
     // and always available. Quantities are summed across cart lines so the same

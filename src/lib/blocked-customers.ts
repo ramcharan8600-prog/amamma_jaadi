@@ -11,6 +11,10 @@ import { normalizeUsPhone } from '@/lib/contact-validation';
 export const BLOCKED_CUSTOMER_MESSAGE =
   'You have been added to the blocked list due to your unprofessional behaviour with our team.';
 
+/** Shown when only the delivery address or its street is blocked (owner's wording, 2026-11-30). */
+export const BLOCKED_STREET_MESSAGE =
+  "Sorry, we've paused deliveries to this street. We received payment disputes on orders that were delivered here. Pickup in Dallas is still available. We apologise for the inconvenience.";
+
 export interface BlockedCustomer {
   phone: string;
   email: string | null;
@@ -74,19 +78,30 @@ function cleanEmail(value: unknown): string | null {
 
 /** True when this phone (any US format), email or delivery address is on the blocked list. */
 export async function isBlockedCustomer(db: D1Database, phone: unknown, email?: unknown, address?: AddressParts | null): Promise<boolean> {
+  return (await blockedCustomerMatch(db, phone, email, address)) !== null;
+}
+
+/**
+ * Which part of the blocked list matches: 'customer' (phone or email) or 'street' (only
+ * the delivery address or its whole street), or null. Fails open like isBlockedCustomer.
+ */
+export async function blockedCustomerMatch(db: D1Database, phone: unknown, email?: unknown,
+  address?: AddressParts | null): Promise<'customer' | 'street' | null> {
   const digits = normalizeUsPhone(phone);
   const mail = cleanEmail(email);
   const key = address ? addressKey(address) : null;
   const street = address ? streetKey(address) : null;
-  if (!digits && !mail && !key && !street) return false;
+  if (!digits && !mail && !key && !street) return null;
   try {
-    const hit = await db.prepare(`SELECT 1 AS hit FROM blocked_customers WHERE phone = ? OR (email IS NOT NULL AND email = ?)
-        OR (address_key IS NOT NULL AND address_key = ?) OR (block_street = 1 AND street_key = ?) LIMIT 1`)
-      .bind(digits ?? '', mail ?? '', key ?? '', street ?? '').first();
-    return Boolean(hit);
+    const hit = await db.prepare(`SELECT MAX(phone = ? OR (email IS NOT NULL AND email = ?)) AS by_customer
+        FROM blocked_customers WHERE phone = ? OR (email IS NOT NULL AND email = ?)
+        OR (address_key IS NOT NULL AND address_key = ?) OR (block_street = 1 AND street_key = ?)`)
+      .bind(digits ?? '', mail ?? '', digits ?? '', mail ?? '', key ?? '', street ?? '').first<{ by_customer: number | null }>();
+    if (!hit || hit.by_customer === null) return null;
+    return hit.by_customer ? 'customer' : 'street';
   } catch (error) {
     console.error(JSON.stringify({ event: 'blocked_customer_lookup_failed', error: error instanceof Error ? error.message : String(error) }));
-    return false;
+    return null;
   }
 }
 

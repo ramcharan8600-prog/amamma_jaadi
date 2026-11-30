@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createTestD1 } from '@/lib/test-utils/d1';
-import { addressKey, blockCustomer, streetKey, isBlockedCustomer, listBlockedCustomers, orderAddressParts, unblockCustomer } from './blocked-customers';
+import { addressKey, blockCustomer, blockedCustomerMatch, streetKey, isBlockedCustomer, listBlockedCustomers, orderAddressParts, unblockCustomer } from './blocked-customers';
 
 let fixture: ReturnType<typeof createTestD1>;
 beforeEach(() => {
@@ -78,4 +78,16 @@ it('blocks a whole street when asked: every house and apartment on it, same ZIP 
   await unblockCustomer(fixture.db, '2145550100');
   await blockCustomer(fixture.db, { phone: '2145550100', orderNumber: 'AJ-9002' });
   expect(await isBlockedCustomer(fixture.db, '9725550111', 'n@example.com', { line1: '102 Example Hill Dr', zip: '75001' })).toBe(false);
+});
+
+it("tells a street block apart from a customer block, for the checkout's message", async () => {
+  fixture.sqlite.prepare(`INSERT INTO orders (id, order_number, customer_name, phone_number, order_type, delivery_address, total_price, payment_status)
+    VALUES ('o3', 'AJ-9003', 'Test Buyer', '2145550100', 'delivery', ?, 50, 'paid')`).run('100 Example Hill Dr\nTest City, TX 75001\nUSA');
+  await blockCustomer(fixture.db, { phone: '2145550100', email: 'buyer@example.com', orderNumber: 'AJ-9003', wholeStreet: true });
+  const street = { line1: '250 Example Hill Dr', zip: '75001' };
+  expect(await blockedCustomerMatch(fixture.db, '9725550111', 'n@example.com', street)).toBe('street');
+  expect(await blockedCustomerMatch(fixture.db, '9725550111', 'n@example.com', { line1: '100 Example Hill Dr', zip: '75001' })).toBe('street');
+  expect(await blockedCustomerMatch(fixture.db, '2145550100', 'n@example.com', street)).toBe('customer');
+  expect(await blockedCustomerMatch(fixture.db, '9725550111', 'buyer@example.com', null)).toBe('customer');
+  expect(await blockedCustomerMatch(fixture.db, '9725550111', 'n@example.com', { line1: '5 Other St', zip: '75001' })).toBeNull();
 });
