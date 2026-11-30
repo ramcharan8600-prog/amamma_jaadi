@@ -940,7 +940,7 @@ describe('blocked customers', () => {
     const response = await post(checkout([sweet], delivery('TX')));
     expect(response.status).toBe(403);
     expect((await response.json()).error).toBe(
-      "Sorry, we've paused deliveries to this street. We received payment disputes on orders that were delivered here. Pickup in Dallas is still available. We apologise for the inconvenience.");
+      "Sorry, we've paused deliveries to this street. Orders delivered here were received, then later disputed with the bank as unknown charges. Pickup in Dallas is still available. We apologise for the inconvenience.");
     expect(mocks.inserts).toHaveLength(0);
     mocks.blockedCustomerMatch.mockResolvedValue(null);
   });

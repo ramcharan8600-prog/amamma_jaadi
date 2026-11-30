@@ -13,7 +13,7 @@ export const BLOCKED_CUSTOMER_MESSAGE =
 
 /** Shown when only the delivery address or its street is blocked (owner's wording, 2026-11-30). */
 export const BLOCKED_STREET_MESSAGE =
-  "Sorry, we've paused deliveries to this street. We received payment disputes on orders that were delivered here. Pickup in Dallas is still available. We apologise for the inconvenience.";
+  "Sorry, we've paused deliveries to this street. Orders delivered here were received, then later disputed with the bank as unknown charges. Pickup in Dallas is still available. We apologise for the inconvenience.";
 
 export interface BlockedCustomer {
   phone: string;
