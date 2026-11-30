@@ -19,11 +19,14 @@ export async function GET() {
   return Response.json({ blocked: await listBlockedCustomers(getDb()) }, { headers: noStore });
 }
 
-/** POST — Admin: { phone, email?, name?, orderNumber?, reason? } blocks (or updates) a customer. */
+/**
+ * POST — Admin: { phone, email?, name?, orderNumber?, reason?, wholeStreet? } blocks (or updates)
+ * a customer; with an order number its delivery address too, and its whole street if asked.
+ */
 export async function POST(request: NextRequest) {
   if (!(await isAuthenticated())) return fail('Unauthorized', 401);
   if (!isDbConfigured()) return fail('Database not configured', 503);
-  const body = await request.json().catch(() => null) as { phone?: unknown; email?: unknown; name?: unknown; orderNumber?: unknown; reason?: unknown } | null;
+  const body = await request.json().catch(() => null) as { phone?: unknown; email?: unknown; name?: unknown; orderNumber?: unknown; reason?: unknown; wholeStreet?: unknown } | null;
   const db = getDb();
   const phone = body ? await blockCustomer(db, { ...body, phone: body.phone }) : null;
   if (!phone) return fail('Enter a valid US phone number.', 400);

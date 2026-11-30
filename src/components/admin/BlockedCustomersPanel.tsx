@@ -16,6 +16,8 @@ function prettyPhone(digits: string): string {
 export default function BlockedCustomersPanel() {
   const [list, setList] = useState<BlockedCustomer[] | null>(null);
   const [form, setForm] = useState({ phone: '', name: '', orderNumber: '', email: '', reason: '' });
+  // Also block every house and apartment on the order's street (same ZIP).
+  const [wholeStreet, setWholeStreet] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -42,7 +44,10 @@ export default function BlockedCustomersPanel() {
   useEffect(() => { call('GET'); }, [call]);
 
   const add = async () => {
-    if (await call('POST', form)) setForm({ phone: '', name: '', orderNumber: '', email: '', reason: '' });
+    if (await call('POST', { ...form, wholeStreet })) {
+      setForm({ phone: '', name: '', orderNumber: '', email: '', reason: '' });
+      setWholeStreet(false);
+    }
   };
   const field = (key: keyof typeof form, label: string, placeholder: string) => (
     <label className="block">
@@ -68,6 +73,11 @@ export default function BlockedCustomersPanel() {
         Checkout refuses these phone numbers, the email saved with them, and deliveries to their address when they
         continue to payment. With an order number, that order&apos;s delivery address is blocked too.
       </p>
+      <label className="flex items-center gap-2 font-body text-xs text-brand-charcoal/80 mb-3">
+        <input type="checkbox" checked={wholeStreet} onChange={(e) => setWholeStreet(e.target.checked)}
+          disabled={!form.orderNumber.trim()} className="h-4 w-4 accent-brand-maroon" />
+        Also block the whole street of that order (every house and apartment, same ZIP). Pickup stays open.
+      </label>
       <div className="grid sm:grid-cols-5 gap-2 items-end">
         {field('phone', 'Phone *', '(214) 555-0100')}
         {field('name', 'Name', 'Customer name')}
@@ -87,7 +97,11 @@ export default function BlockedCustomersPanel() {
                 {c.name && ` · ${c.name}`}
                 {c.order_number && ` · ${c.order_number}`}
                 {c.email && <span className="text-brand-charcoal/60"> · {c.email}</span>}
-                {c.address && <span className="block text-xs text-brand-charcoal/60">Address: {c.address}</span>}
+                {c.address && (
+                  <span className="block text-xs text-brand-charcoal/60">
+                    Address: {c.address}{c.block_street ? ' · whole street blocked' : ''}
+                  </span>
+                )}
               </span>
               <button
                 type="button"

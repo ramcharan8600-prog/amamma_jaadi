@@ -363,9 +363,13 @@ CREATE TABLE IF NOT EXISTS blocked_customers (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   -- Delivery address blocked with the customer (migration 032)
   address TEXT,
-  address_key TEXT
+  address_key TEXT,
+  -- Whole street blocked (migration 033): "street name|ZIP" and its switch
+  street_key TEXT,
+  block_street INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_blocked_customers_address_key ON blocked_customers(address_key);
+CREATE INDEX IF NOT EXISTS idx_blocked_customers_street_key ON blocked_customers(street_key);
 CREATE INDEX IF NOT EXISTS idx_blocked_customers_email ON blocked_customers(email);
 
 -- Owner-editable shop settings (migration 027), e.g. weekly_delivery_limit.

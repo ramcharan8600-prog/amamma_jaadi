@@ -17,8 +17,10 @@ export interface BlockedCustomer {
   name: string | null;
   order_number: string | null;
   reason: string | null;
-  /** The blocked delivery address as shown in admin ("34651 Bunker Hill Dr, 48331"). */
+  /** The blocked delivery address as shown in admin ("100 Example Hill Dr, 75001"). */
   address?: string | null;
+  /** 1 when every house and apartment on that street (same ZIP) is blocked too. */
+  block_street?: number;
   created_at: string;
 }
 
@@ -46,6 +48,17 @@ export function addressKey({ line1, line2, zip }: AddressParts): string | null {
   return `${street}|${zip5}|${unit}`;
 }
 
+/**
+ * "100 Example Hill Drive" + ZIP 75001 → "example hill dr|75001": the street without
+ * the house number, for blocking a whole street. Null without a street name or ZIP.
+ */
+export function streetKey({ line1, zip }: AddressParts): string | null {
+  const parts = words(line1);
+  const name = (parts.length > 1 && /\d/.test(parts[0]) ? parts.slice(1) : parts).join(' ');
+  const zip5 = (typeof zip === 'string' ? zip : '').match(/\d{5}/)?.[0];
+  return name && zip5 ? `${name}|${zip5}` : null;
+}
+
 /** The parts of an order's saved delivery address ("line1\nline2\nCity, ST 12345\nUSA"). */
 export function orderAddressParts(saved: string | null | undefined): AddressParts | null {
   const lines = (saved ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -64,11 +77,12 @@ export async function isBlockedCustomer(db: D1Database, phone: unknown, email?: 
   const digits = normalizeUsPhone(phone);
   const mail = cleanEmail(email);
   const key = address ? addressKey(address) : null;
-  if (!digits && !mail && !key) return false;
+  const street = address ? streetKey(address) : null;
+  if (!digits && !mail && !key && !street) return false;
   try {
     const hit = await db.prepare(`SELECT 1 AS hit FROM blocked_customers WHERE phone = ? OR (email IS NOT NULL AND email = ?)
-        OR (address_key IS NOT NULL AND address_key = ?) LIMIT 1`)
-      .bind(digits ?? '', mail ?? '', key ?? '').first();
+        OR (address_key IS NOT NULL AND address_key = ?) OR (block_street = 1 AND street_key = ?) LIMIT 1`)
+      .bind(digits ?? '', mail ?? '', key ?? '', street ?? '').first();
     return Boolean(hit);
   } catch (error) {
     console.error(JSON.stringify({ event: 'blocked_customer_lookup_failed', error: error instanceof Error ? error.message : String(error) }));
@@ -83,10 +97,11 @@ export async function listBlockedCustomers(db: D1Database): Promise<BlockedCusto
 
 /**
  * Add or update a block. Null when the phone number isn't a valid US number. With an
- * order number, that order's delivery address is blocked too.
+ * order number, that order's delivery address is blocked too, and with `wholeStreet`
+ * every house and apartment on its street (same ZIP).
  */
 export async function blockCustomer(db: D1Database, input: {
-  phone: unknown; email?: unknown; name?: unknown; orderNumber?: unknown; reason?: unknown;
+  phone: unknown; email?: unknown; name?: unknown; orderNumber?: unknown; reason?: unknown; wholeStreet?: unknown;
 }): Promise<string | null> {
   const phone = normalizeUsPhone(input.phone);
   if (!phone) return null;
@@ -98,14 +113,20 @@ export async function blockCustomer(db: D1Database, input: {
     : null;
   const parts = orderAddressParts(order?.delivery_address);
   const key = parts ? addressKey(parts) : null;
+  const street = parts ? streetKey(parts) : null;
+  const wholeStreet = input.wholeStreet === true && Boolean(street);
   const shown = parts && key ? `${String(parts.line1)}${parts.line2 ? `, ${String(parts.line2)}` : ''}, ${String(parts.zip)}` : null;
   await db.prepare(
-    `INSERT INTO blocked_customers (phone, email, name, order_number, reason, address, address_key) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO blocked_customers (phone, email, name, order_number, reason, address, address_key, street_key, block_street)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(phone) DO UPDATE SET email = excluded.email, name = excluded.name,
        order_number = excluded.order_number, reason = excluded.reason,
        address = COALESCE(excluded.address, blocked_customers.address),
-       address_key = COALESCE(excluded.address_key, blocked_customers.address_key)`,
-  ).bind(phone, cleanEmail(input.email), text(input.name, 100), orderNumber, text(input.reason, 300), shown, key).run();
+       address_key = COALESCE(excluded.address_key, blocked_customers.address_key),
+       street_key = COALESCE(excluded.street_key, blocked_customers.street_key),
+       block_street = MAX(excluded.block_street, blocked_customers.block_street)`,
+  ).bind(phone, cleanEmail(input.email), text(input.name, 100), orderNumber, text(input.reason, 300), shown, key, street,
+    wholeStreet ? 1 : 0).run();
   return phone;
 }
 

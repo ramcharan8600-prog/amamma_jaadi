@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createTestD1 } from '@/lib/test-utils/d1';
-import { addressKey, blockCustomer, isBlockedCustomer, listBlockedCustomers, orderAddressParts, unblockCustomer } from './blocked-customers';
+import { addressKey, blockCustomer, streetKey, isBlockedCustomer, listBlockedCustomers, orderAddressParts, unblockCustomer } from './blocked-customers';
 
 let fixture: ReturnType<typeof createTestD1>;
 beforeEach(() => {
@@ -60,4 +60,22 @@ it("blocks the order's delivery address when blocking with an order number, what
   // Blocking again without an order number keeps the address.
   await blockCustomer(fixture.db, { phone: '2145550100', reason: 'still blocked' });
   expect((await listBlockedCustomers(fixture.db))[0].address).toBe('100 Example Hill Dr, 75001');
+});
+
+it('blocks a whole street when asked: every house and apartment on it, same ZIP only', async () => {
+  expect(streetKey({ line1: '100 Example Hill Drive', zip: '75001' })).toBe('example hill dr|75001');
+  expect(streetKey({ line1: 'Example Hill Dr', zip: '75001' })).toBe('example hill dr|75001');
+  fixture.sqlite.prepare(`INSERT INTO orders (id, order_number, customer_name, phone_number, order_type, delivery_address, total_price, payment_status)
+    VALUES ('o2', 'AJ-9002', 'Test Buyer', '2145550100', 'delivery', ?, 50, 'paid')`).run('100 Example Hill Dr\nTest City, TX 75001\nUSA');
+  await blockCustomer(fixture.db, { phone: '2145550100', orderNumber: 'AJ-9002', wholeStreet: true });
+  expect((await listBlockedCustomers(fixture.db))[0]).toMatchObject({ block_street: 1, address: '100 Example Hill Dr, 75001' });
+  for (const line1 of ['102 Example Hill Dr', '9 Example Hill Drive', '100 example hill dr']) {
+    expect(await isBlockedCustomer(fixture.db, '9725550111', 'n@example.com', { line1, line2: 'Apt 4', zip: '75001' })).toBe(true);
+  }
+  expect(await isBlockedCustomer(fixture.db, '9725550111', 'n@example.com', { line1: '102 Example Hill Dr', zip: '75002' })).toBe(false);
+  expect(await isBlockedCustomer(fixture.db, '9725550111', 'n@example.com', { line1: '102 Other Rd', zip: '75001' })).toBe(false);
+  // Without the switch only the one address is blocked.
+  await unblockCustomer(fixture.db, '2145550100');
+  await blockCustomer(fixture.db, { phone: '2145550100', orderNumber: 'AJ-9002' });
+  expect(await isBlockedCustomer(fixture.db, '9725550111', 'n@example.com', { line1: '102 Example Hill Dr', zip: '75001' })).toBe(false);
 });
