@@ -928,7 +928,7 @@ describe('blocked customers', () => {
       expect((await response.json()).error).toBe('You have been added to the blocked list due to your unprofessional behaviour with our team.');
     }
     expect(mocks.inserts).toHaveLength(0);
-    expect(mocks.isBlockedCustomer).toHaveBeenCalledWith(expect.anything(), '2145550100', 'checkout@example.com');
+    expect(mocks.isBlockedCustomer).toHaveBeenCalledWith(expect.anything(), '2145550100', 'checkout@example.com', expect.toBeOneOf([null, expect.objectContaining({ zip: '75075' })]));
     mocks.isBlockedCustomer.mockResolvedValue(false);
     expect((await post(checkout([sweet], pickup))).status).toBe(201);
   });

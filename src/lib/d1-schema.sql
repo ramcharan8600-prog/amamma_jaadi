@@ -360,8 +360,12 @@ CREATE TABLE IF NOT EXISTS blocked_customers (
   name TEXT,
   order_number TEXT,
   reason TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  -- Delivery address blocked with the customer (migration 032)
+  address TEXT,
+  address_key TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_blocked_customers_address_key ON blocked_customers(address_key);
 CREATE INDEX IF NOT EXISTS idx_blocked_customers_email ON blocked_customers(email);
 
 -- Owner-editable shop settings (migration 027), e.g. weekly_delivery_limit.

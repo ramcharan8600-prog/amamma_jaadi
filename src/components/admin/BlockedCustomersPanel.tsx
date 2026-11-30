@@ -65,7 +65,8 @@ export default function BlockedCustomersPanel() {
         {busy && <Loader2 size={14} className="animate-spin text-brand-charcoal/50" aria-label="Saving" />}
       </div>
       <p className="font-body text-xs text-brand-charcoal/60 mb-4">
-        Checkout refuses these phone numbers (and the email saved with them) when they continue to payment.
+        Checkout refuses these phone numbers, the email saved with them, and deliveries to their address when they
+        continue to payment. With an order number, that order&apos;s delivery address is blocked too.
       </p>
       <div className="grid sm:grid-cols-5 gap-2 items-end">
         {field('phone', 'Phone *', '(214) 555-0100')}
@@ -86,6 +87,7 @@ export default function BlockedCustomersPanel() {
                 {c.name && ` · ${c.name}`}
                 {c.order_number && ` · ${c.order_number}`}
                 {c.email && <span className="text-brand-charcoal/60"> · {c.email}</span>}
+                {c.address && <span className="block text-xs text-brand-charcoal/60">Address: {c.address}</span>}
               </span>
               <button
                 type="button"

@@ -106,6 +106,16 @@ async function isSoldOutPickup(db: D1Database, session: Record<string, unknown>,
   }
 }
 
+/** The delivery address saved with a session, for the blocked-address check. */
+function sessionAddress(session: Record<string, unknown>) {
+  try {
+    const f = typeof session.fulfillment_data === 'string' ? JSON.parse(session.fulfillment_data) : session.fulfillment_data;
+    return f?.type === 'delivery' ? { line1: f.addressLine1, line2: f.addressLine2, zip: f.zip } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Recheck current checkout requirements only before a session's first charge. */
 function validateUnattemptedSession(session: Record<string, unknown>, rateCard: RateCard | null) {
   try {
@@ -271,7 +281,7 @@ export async function runPaymentAttempt(
     // A pickup date sold out, or a delivery area paused, after this checkout opened must not charge either.
     const rateCard = await loadRateCard(db);
     const canonicalItems = validateUnattemptedSession(session, rateCard);
-    if (!canonicalItems || await isSoldOutPickup(db, session, rateCard) || await isBlockedCustomer(db, session.phone_number, session.email)) {
+    if (!canonicalItems || await isSoldOutPickup(db, session, rateCard) || await isBlockedCustomer(db, session.phone_number, session.email, sessionAddress(session))) {
       await db.prepare(
         `UPDATE payment_sessions SET payment_status = 'expired'
          WHERE id = ? AND payment_status = 'pending' AND order_id IS NULL

@@ -84,7 +84,11 @@ export async function POST(request: NextRequest) {
     if (contactError) return fail(contactError, 400);
     // Stored as plain 10 digits (autofilled +1 dropped) for orders, email and labels.
     const phone = normalizeUsPhone(rawPhone)!;
-    if (await isBlockedCustomer(getDb(), phone, email)) return fail(BLOCKED_CUSTOMER_MESSAGE, 403);
+    // Blocked phone, email, or delivery address (owner, 2026-11-30).
+    const rawPlace = body.fulfillment && typeof body.fulfillment === 'object' ? body.fulfillment as Record<string, unknown> : null;
+    const blockedAddress = rawPlace?.type === 'delivery'
+      ? { line1: rawPlace.addressLine1, line2: rawPlace.addressLine2, zip: rawPlace.zip } : null;
+    if (await isBlockedCustomer(getDb(), phone, email, blockedAddress)) return fail(BLOCKED_CUSTOMER_MESSAGE, 403);
 
     // Stock for tracked products (pickles). Products with no row are untracked
     // and always available. Quantities are summed across cart lines so the same
