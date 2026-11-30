@@ -205,6 +205,11 @@ export function isComboBoxCart(items: ReadonlyArray<{ productId: string }>): boo
     items.every(({ productId }) => boxes.includes(productId) || productId === BOBBATLU_TASTE_PACK_PRODUCT_ID);
 }
 
+/** The cart holds the delivery Bobbatlu Taste Pack (some groups charge a little extra shipping for it). */
+export function hasTastePack(items: ReadonlyArray<{ productId: string }>): boolean {
+  return items.some(({ productId }) => productId === BOBBATLU_TASTE_PACK_PRODUCT_ID);
+}
+
 /** The cart holds a Mini Combo Pack (some groups take only the 10:10 box). */
 export function hasMiniCombo(items: ReadonlyArray<{ productId: string }>): boolean {
   return items.some(({ productId }) => productId === MINI_COMBO_PACK_PRODUCT_ID);
@@ -241,6 +246,8 @@ export interface ShippingOptions {
   picklesOnly?: boolean;
   /** The cart is only combo boxes (see isComboBoxCart). */
   comboBoxesOnly?: boolean;
+  /** The cart holds the delivery Bobbatlu Taste Pack (see hasTastePack and the group's tastePackExtra). */
+  tastePackInCart?: boolean;
   deliveryState?: string;
   /** The state groups and their rates (src/lib/shipping-groups.ts). */
   rateCard?: RateCard | null;
@@ -277,6 +284,11 @@ export function calculateShippingQuote(subtotal: number, opts: ShippingOptions =
         subtotal >= group.discountFrom && regularShipping > group.discountRate) {
       shipping = group.discountRate;
       discountedShippingMinimum = group.discountFrom;
+    }
+    // The Taste Pack's extra is part of the fee, never its own line (owner, 2026-11-30).
+    if (opts.tastePackInCart && group.tastePackExtra > 0) {
+      regularShipping = roundMoney(regularShipping + group.tastePackExtra);
+      shipping = roundMoney(shipping + group.tastePackExtra);
     }
   }
   if (opts.freeDelivery) shipping = 0;

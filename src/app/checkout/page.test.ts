@@ -1459,8 +1459,8 @@ describe('promo codes and the Taste Pack offer in checkout', () => {
   it.each([
     ['Texas', 'TX', '$5.99', 'Shipping (estimated 1 business day after dispatch)'],
     ['a nearby state', 'OK', '$7.99', 'Express shipping'],
-    ['a far state', 'AZ', '$10.99', 'Express shipping'],
-  ])('offers the Taste Pack with the 10:10 box in %s, at the combo rate before and after', async (_zone, state, rate, label) => {
+    ['a far state', 'AZ', '$10.99', 'Express shipping', '$12.99'],
+  ])('offers the Taste Pack with the 10:10 box in %s, at the combo rate before and after', async (_zone, state, rate, label, after = rate) => {
     useCartStore.getState().addItem(getProductById('sweet-assorted-box')!, 1, 20);
     await render();
     expect(tastePackLine()).toBeUndefined(); // no state chosen yet
@@ -1473,7 +1473,9 @@ describe('promo codes and the Taste Pack offer in checkout', () => {
     expect(tastePackLine()).toBeUndefined();
     const summary = Array.from(host.querySelectorAll('.card')).find(c => c.textContent?.startsWith('Subtotal'))!.textContent;
     expect(summary).toContain('$84.00');
-    expect(summary).toContain(`${label}${rate}`);
+    // The far group's Taste Pack extra is folded into the fee, never its own line.
+    expect(summary).toContain(`${label}${after}`);
+    expect(summary).not.toContain('Taste Pack extra');
     // The cart line adds the tier once, like every other sweet.
     await returnToCart();
     expect(host.textContent).toContain('Bobbatlu Taste Pack (8 pcs) × 1');

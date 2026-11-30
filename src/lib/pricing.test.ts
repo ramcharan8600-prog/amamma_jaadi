@@ -130,6 +130,18 @@ describe('shipping by state group', () => {
     expect(ship([box(), { productId: 'pickle-chicken' }], 78, 'AZ')).toBe(11.99);
   });
 
+  it('adds the group\'s Taste Pack extra to the fee when the Taste Pack is in the cart', () => {
+    const withPack = (state: string, subtotal: number, combo = true) => calculateShippingQuote(subtotal, {
+      fulfillmentType: 'delivery', deliveryState: state, comboBoxesOnly: combo, tastePackInCart: true, rateCard: TEST_RATE_CARD,
+    });
+    expect(withPack('AZ', 84).shipping).toBe(12.99);
+    expect(withPack('AZ', 124, false).shipping).toBe(13.99);
+    expect(withPack('WY', 84).shipping).toBe(14.99);
+    expect(withPack('GA', 84).shipping).toBe(7.99);
+    // No lower rate is shown as savings because of the extra.
+    expect(withPack('AZ', 84)).toMatchObject({ regularShipping: 12.99, savings: 0 });
+  });
+
   it('charges pickles only the group pickle rate at any value, with no lower rate', () => {
     expect(ship([{ productId: 'pickle-chicken' }], 18, 'TX', true)).toBe(6.99);
     expect(ship([{ productId: 'pickle-chicken' }], 150, 'TX', true)).toBe(6.99);

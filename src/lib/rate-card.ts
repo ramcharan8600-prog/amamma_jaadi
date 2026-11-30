@@ -19,6 +19,7 @@ interface GroupRow {
   allow_mini_combo: number;
   allow_mix: number;
   allow_pickles: number;
+  taste_pack_extra: number | null;
 }
 
 /**
@@ -57,6 +58,7 @@ export async function loadRateCard(db: D1Database): Promise<RateCard | null> {
         allowMiniCombo: row.allow_mini_combo === 1,
         allowMix: row.allow_mix === 1,
         allowPickles: row.allow_pickles === 1,
+        tastePackExtra: row.taste_pack_extra ?? 0,
       })),
     });
     if (!checked.ok) {
@@ -78,11 +80,11 @@ export async function saveRateCard(db: D1Database, card: RateCard): Promise<void
     ...card.groups.map((group, index) => db.prepare(
       `INSERT INTO shipping_groups
         (id, name, sort, enabled, combo_rate, mix_rate, pickles_rate, minimum_subtotal, discount_from, discount_rate,
-         combo_service, mix_service, pickles_service, allow_combo, allow_mini_combo, allow_mix, allow_pickles, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+         combo_service, mix_service, pickles_service, allow_combo, allow_mini_combo, allow_mix, allow_pickles, taste_pack_extra, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
     ).bind(group.id, group.name, index + 1, group.enabled ? 1 : 0, group.comboRate, group.mixRate, group.picklesRate,
       group.minimumSubtotal, group.discountFrom, group.discountRate, group.comboService, group.mixService, group.picklesService,
-      group.allowCombo ? 1 : 0, group.allowMiniCombo ? 1 : 0, group.allowMix ? 1 : 0, group.allowPickles ? 1 : 0)),
+      group.allowCombo ? 1 : 0, group.allowMiniCombo ? 1 : 0, group.allowMix ? 1 : 0, group.allowPickles ? 1 : 0, group.tastePackExtra)),
     ...card.groups.flatMap((group) => group.states.map((state) =>
       db.prepare('INSERT INTO shipping_group_states (state, group_id) VALUES (?, ?)').bind(state, group.id))),
   ]);

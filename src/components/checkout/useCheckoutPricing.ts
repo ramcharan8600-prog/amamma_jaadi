@@ -5,6 +5,7 @@ import { isProductTaxExempt } from '@/data/products';
 import {
   calculateOrderTotals,
   calculateShippingQuote,
+  hasTastePack,
   isComboBoxCart,
   type ShippingOptions,
 } from '@/lib/pricing';
@@ -38,11 +39,13 @@ export function useCheckoutPricing(
   );
   const picklesOnly = items.length > 0 && items.every(({ product }) => product.category === 'pickles');
   const comboBoxesOnly = isComboBoxCart(items);
+  const tastePackInCart = hasTastePack(items);
   const pricingOptions = useMemo<ShippingOptions & { taxableSubtotal: number }>(
     () => ({
       taxableSubtotal,
       picklesOnly,
       comboBoxesOnly,
+      tastePackInCart,
       rateCard,
       fulfillmentType: fulfillmentType ?? undefined,
       deliveryState: fulfillmentType === 'delivery' ? deliveryState : undefined,
@@ -51,7 +54,7 @@ export function useCheckoutPricing(
           ? 'standard'
           : undefined,
     }),
-    [taxableSubtotal, fulfillmentType, deliveryState, picklesOnly, comboBoxesOnly, rateCard]
+    [taxableSubtotal, fulfillmentType, deliveryState, picklesOnly, comboBoxesOnly, tastePackInCart, rateCard]
   );
   const totals = useMemo(() => calculateOrderTotals(subtotal, pricingOptions), [subtotal, pricingOptions]);
   const shippingQuote = useMemo(() => calculateShippingQuote(subtotal, pricingOptions), [subtotal, pricingOptions]);

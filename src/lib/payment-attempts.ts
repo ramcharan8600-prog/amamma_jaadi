@@ -10,7 +10,7 @@ import { loadRateCard, RATE_GROUPS_PRICING_POLICY } from '@/lib/rate-card';
 import { cartShippingType, groupCartError, groupForState, stateDeliveryError, type RateCard } from '@/lib/shipping-groups';
 import { isShipWeekOpen, isShipWeek } from '@/lib/delivery-limit';
 import { isBlockedCustomer } from '@/lib/blocked-customers';
-import { calculateOrderTotals, deliveryRestriction, getDeliveryMinimumShortfall, hasMiniCombo, isSupportedDeliveryState, normalizeStateCode, isComboBoxCart } from '@/lib/pricing';
+import { calculateOrderTotals, deliveryRestriction, getDeliveryMinimumShortfall, hasMiniCombo, hasTastePack, isSupportedDeliveryState, normalizeStateCode, isComboBoxCart } from '@/lib/pricing';
 import {
   buildSquarePaymentRequest,
   executeSquarePaymentRequest,
@@ -151,6 +151,7 @@ function validateUnattemptedSession(session: Record<string, unknown>, rateCard: 
     const expected = calculateOrderTotals(cart.subtotal, {
       picklesOnly,
       comboBoxesOnly,
+      tastePackInCart: hasTastePack(cart.items),
       rateCard,
       taxableSubtotal: cart.taxableSubtotal, fulfillmentType: delivery ? 'delivery' : 'pickup',
       deliveryState: delivery ? state : undefined,

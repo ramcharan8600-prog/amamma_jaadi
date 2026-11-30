@@ -798,16 +798,26 @@ describe('Bobbatlu Taste Pack add-on', () => {
     ['Texas', 'TX', 5.99],
     ['a nearby state', 'GA', 7.99],
     ['another nearby state', 'OK', 7.99],
-    ['a far state', 'AZ', 10.99],
-  ])('adds $24 to the 10:10 box and ships at the combo rate to %s', async (_name, state, shipping) => {
+    // The test card's far group adds $2 for the Taste Pack, like G5–G8 (owner, 2026-11-30).
+    ['a far state', 'AZ', 12.99],
+  ])('adds $24 to the 10:10 box and ships at the combo rate (plus any Taste Pack extra) to %s', async (_name, state, shipping) => {
     const response = await post(checkout([assorted, pack], delivery(state)));
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ subtotal: 84, shipping, totalAmount: Math.round((84 + shipping) * 100) / 100 });
   });
-  it('keeps the regular rates when the box shares the cart with other sweets', async () => {
+  it('keeps the regular rates when the box shares the cart with other sweets, plus the Taste Pack extra', async () => {
     const response = await post(checkout([assorted, sweet, pack], delivery('AZ')));
     expect(response.status).toBe(201);
-    expect(await response.json()).toMatchObject({ shipping: 11.99 });
+    expect(await response.json()).toMatchObject({ shipping: 13.99 });
+  });
+
+  it('adds the Taste Pack extra only where the group has one, and only with the Taste Pack', async () => {
+    const boxOnlyGroup = await post(checkout([assorted, pack], delivery('WY')));
+    expect(await boxOnlyGroup.json()).toMatchObject({ subtotal: 84, shipping: 14.99 });
+    const withoutPack = await post(checkout([assorted], delivery('WY')));
+    expect(await withoutPack.json()).toMatchObject({ subtotal: 60, shipping: 12.99 });
+    const texas = await post(checkout([assorted, pack], delivery('TX')));
+    expect(await texas.json()).toMatchObject({ shipping: 5.99 });
   });
   it('rejects the old 6-piece size', async () => {
     expect((await post(checkout([assorted, { ...pack, selectedTier: 6 }], delivery('TX')))).status).toBe(400);

@@ -43,6 +43,11 @@ export interface ShippingGroup {
   comboService: DeliveryService;
   mixService: DeliveryService;
   picklesService: DeliveryService;
+  /**
+   * Added to the shipping fee when the cart holds the delivery Bobbatlu Taste Pack
+   * (G5–G8: $2, owner 2026-11-30). Not shown as its own line. 0 = none.
+   */
+  tastePackExtra: number;
   /** Which carts this group takes. A combo cart holding a Mini Combo Pack also needs allowMiniCombo. */
   allowCombo: boolean;
   allowMiniCombo: boolean;
@@ -168,6 +173,8 @@ export function validateRateCard(input: unknown): { ok: true; card: RateCard } |
       if (!isMoney(raw[field])) return { ok: false, error: `Group ${id}: enter a shipping rate from $0 to $${MAX_RATE} for every cart type.` };
     }
     if (!isMoney(raw.minimumSubtotal, 1000)) return { ok: false, error: `Group ${id}: the minimum order must be from $0 to $1,000.` };
+    const tastePackExtra = raw.tastePackExtra == null || raw.tastePackExtra === '' ? 0 : raw.tastePackExtra;
+    if (!isMoney(tastePackExtra, 50)) return { ok: false, error: `Group ${id}: the Taste Pack extra must be from $0 to $50.` };
     const discountFrom = raw.discountFrom == null || raw.discountFrom === '' ? null : raw.discountFrom;
     const discountRate = raw.discountRate == null || raw.discountRate === '' ? null : raw.discountRate;
     if ((discountFrom === null) !== (discountRate === null)) {
@@ -186,6 +193,7 @@ export function validateRateCard(input: unknown): { ok: true; card: RateCard } |
       id, name, enabled: raw.enabled === true, states,
       comboRate: raw.comboRate as number, mixRate: raw.mixRate as number, picklesRate: raw.picklesRate as number,
       minimumSubtotal: raw.minimumSubtotal as number,
+      tastePackExtra: tastePackExtra as number,
       discountFrom: discountFrom as number | null, discountRate: discountRate as number | null,
       comboService: raw.comboService as DeliveryService, mixService: raw.mixService as DeliveryService,
       picklesService: raw.picklesService as DeliveryService,

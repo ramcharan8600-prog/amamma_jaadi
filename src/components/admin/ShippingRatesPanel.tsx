@@ -19,6 +19,7 @@ interface GroupDraft {
   minimumSubtotal: string;
   discountFrom: string;
   discountRate: string;
+  tastePackExtra: string;
   comboService: DeliveryService;
   mixService: DeliveryService;
   picklesService: DeliveryService;
@@ -38,6 +39,7 @@ const toDraft = (g: ShippingGroup): GroupDraft => ({
   minimumSubtotal: money(g.minimumSubtotal),
   discountFrom: money(g.discountFrom),
   discountRate: money(g.discountRate),
+  tastePackExtra: money(g.tastePackExtra),
 });
 const num = (text: string) => (text.trim() === '' ? null : Number(text));
 const fromDraft = (d: GroupDraft) => ({
@@ -49,11 +51,12 @@ const fromDraft = (d: GroupDraft) => ({
   minimumSubtotal: num(d.minimumSubtotal) ?? 0,
   discountFrom: num(d.discountFrom),
   discountRate: num(d.discountRate),
+  tastePackExtra: num(d.tastePackExtra) ?? 0,
 });
 
 const newGroup = (n: number): GroupDraft => ({
   id: `G${n}`, name: `Group ${n}`, enabled: false, states: '',
-  comboRate: '', mixRate: '', picklesRate: '', minimumSubtotal: '0.00', discountFrom: '', discountRate: '',
+  comboRate: '', mixRate: '', picklesRate: '', minimumSubtotal: '0.00', discountFrom: '', discountRate: '', tastePackExtra: '0.00',
   comboService: 'standard', mixService: 'express', picklesService: 'standard',
   allowCombo: true, allowMiniCombo: true, allowMix: true, allowPickles: true,
 });
@@ -208,6 +211,11 @@ export default function ShippingRatesPanel({ card, onSaved }: {
                   Lower rate $
                   <input inputMode="decimal" value={g.discountRate} onChange={(e) => update(i, { discountRate: e.target.value })}
                     className="input-field w-24 py-1.5 mt-1" placeholder="none" aria-label={`${g.name} lower rate`} />
+                </label>
+                <label className="font-body text-xs text-brand-charcoal/70">
+                  Taste Pack extra $
+                  <input inputMode="decimal" value={g.tastePackExtra} onChange={(e) => update(i, { tastePackExtra: e.target.value })}
+                    className="input-field w-24 py-1.5 mt-1" aria-label={`${g.name} Taste Pack extra`} />
                 </label>
                 <label className="font-body text-xs text-brand-charcoal/70">
                   from an order of $

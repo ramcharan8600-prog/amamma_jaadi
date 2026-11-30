@@ -402,6 +402,8 @@ CREATE TABLE IF NOT EXISTS shipping_groups (
   allow_mini_combo INTEGER NOT NULL DEFAULT 1 CHECK (allow_mini_combo IN (0, 1)),
   allow_mix INTEGER NOT NULL DEFAULT 1 CHECK (allow_mix IN (0, 1)),
   allow_pickles INTEGER NOT NULL DEFAULT 1 CHECK (allow_pickles IN (0, 1)),
+  -- Extra shipping when the delivery Bobbatlu Taste Pack is in the cart (migration 031).
+  taste_pack_extra REAL NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
